@@ -1,0 +1,52 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+env/
+.env
+
+# IDE / editor
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Model weights / training outputs
+*.pt
+*.pth
+*.weights
+*.onnx
+*.engine
+*.tflite
+runs/
+wandb/
+mlruns/
+checkpoints/
+
+# Datasets (never commit — too big, license risk)
+data/
+datasets/
+SoccerNet/
+
+# Video files (use Git LFS later if we really need to commit demo clips)
+*.mp4
+*.avi
+*.mov
+*.mkv
+
+# Generated artifacts
+_pages/
+output/
+
+# Local-only docs (not for the public repo)
+CLAUDE.md
+DeepSportMap.pdf
+_pdf2img.py
