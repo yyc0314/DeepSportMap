@@ -49,4 +49,3 @@ output/
 # Local-only docs (not for the public repo)
 CLAUDE.md
 DeepSportMap.pdf
-_pdf2img.py
