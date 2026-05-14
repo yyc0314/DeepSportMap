@@ -1,6 +1,7 @@
 import fitz, os, sys
-src = r"C:\Dev\SPORTS TECHNOLOGY\final_project\DeepSportMap.pdf"
-out = r"C:\Dev\SPORTS TECHNOLOGY\final_project\_pages"
+
+src = sys.argv[1] if len(sys.argv) > 1 else "DeepSportMap.pdf"
+out = sys.argv[2] if len(sys.argv) > 2 else "_pages"
 os.makedirs(out, exist_ok=True)
 doc = fitz.open(src)
 print(f"pages={len(doc)}")

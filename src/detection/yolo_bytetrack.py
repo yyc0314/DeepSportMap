@@ -7,7 +7,7 @@ def get_model():
         _model = YOLO('yolov8m.pt')
     return _model
 
-def detect_and_track(frame,conf=0.3): 
+def detect_and_track(frame,conf=0.1):
     model = get_model()
     results = model.track(frame,classes=[0],conf=conf,persist=True,tracker='bytetrack.yaml',verbose=False)
     boxes = results[0].boxes
