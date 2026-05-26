@@ -1,0 +1,113 @@
+"""Bridge to PnLCalib calibration.
+
+Loads PnLCalib's HRNet models and returns a ground-plane homography H per frame.
+
+H maps PnLCalib's centered-origin pitch coords (X-52.5, Y-34) -> image (u, v).
+Caller is responsible for the corner-origin <-> centered-origin offset.
+"""
+import sys
+from pathlib import Path
+
+PNLCALIB_PATH = Path(r"C:/Dev/SPORTS TECHNOLOGY/PnLCalib")
+sys.path.insert(0, str(PNLCALIB_PATH))
+
+import yaml
+import torch
+import numpy as np
+import torchvision.transforms as T
+import torchvision.transforms.functional as f
+from PIL import Image
+import cv2
+
+from model.cls_hrnet import get_cls_net
+from model.cls_hrnet_l import get_cls_net as get_cls_net_l
+from utils.utils_calib import FramebyFrameCalib
+from utils.utils_heatmap import (
+    get_keypoints_from_heatmap_batch_maxpool,
+    get_keypoints_from_heatmap_batch_maxpool_l,
+    complete_keypoints,
+    coords_to_dict,
+)
+
+KP_THRESHOLD = 0.3434
+LINE_THRESHOLD = 0.7867
+
+
+class PnLCalibBridge:
+    def __init__(self, device="cuda:0"):
+        self.device = device
+        cfg = yaml.safe_load(open(PNLCALIB_PATH / "config/hrnetv2_w48.yaml"))
+        cfg_l = yaml.safe_load(open(PNLCALIB_PATH / "config/hrnetv2_w48_l.yaml"))
+
+        self.model = get_cls_net(cfg)
+        self.model.load_state_dict(torch.load(PNLCALIB_PATH / "weights/SV_kp", map_location=device))
+        self.model.to(device).eval()
+
+        self.model_l = get_cls_net_l(cfg_l)
+        self.model_l.load_state_dict(torch.load(PNLCALIB_PATH / "weights/SV_lines", map_location=device))
+        self.model_l.to(device).eval()
+
+        self.transform = T.Resize((540, 960))
+
+    def _run_inference(self, frame_bgr):
+        """Run PnLCalib inference, return 3x4 projection matrix P or None."""
+        h_orig, w_orig = frame_bgr.shape[:2]
+        cam = FramebyFrameCalib(iwidth=w_orig, iheight=h_orig, denormalize=True)
+
+        rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
+        x = f.to_tensor(Image.fromarray(rgb)).float().unsqueeze(0)
+        x = x if x.size(-1) == 960 else self.transform(x)
+        x = x.to(self.device)
+        _, _, h, w = x.size()
+
+        with torch.no_grad():
+            heatmaps = self.model(x)
+            heatmaps_l = self.model_l(x)
+
+        kp = get_keypoints_from_heatmap_batch_maxpool(heatmaps[:, :-1])
+        ln = get_keypoints_from_heatmap_batch_maxpool_l(heatmaps_l[:, :-1])
+        kp_dict = coords_to_dict(kp, threshold=KP_THRESHOLD)
+        ln_dict = coords_to_dict(ln, threshold=LINE_THRESHOLD)
+        kp_dict, ln_dict = complete_keypoints(kp_dict[0], ln_dict[0], w=w, h=h, normalize=True)
+
+        cam.update(kp_dict, ln_dict)
+        params = cam.heuristic_voting(refine_lines=False)
+        if params is None:
+            return None
+
+        cp = params["cam_params"]
+        K = np.array([
+            [cp['x_focal_length'], 0, cp['principal_point'][0]],
+            [0, cp['y_focal_length'], cp['principal_point'][1]],
+            [0, 0, 1]
+        ])
+        R = np.array(cp['rotation_matrix'])
+        t = -np.array(cp['position_meters'])
+        It = np.eye(4)[:-1]
+        It[:, -1] = t
+        P = K @ (R @ It)
+        return P  # shape (3, 4)
+
+    def get_homography(self, frame_bgr):
+        """Return 3x3 ground-plane homography H (centered-origin coords -> image),
+        or None if calibration failed.
+
+        Math reminder:
+            P (3x4) maps (X, Y, Z, 1) -> image (u, v, 1).
+            For Z=0 (ground plane), the Z column drops out, leaving a 3x3 H.
+            H operates on (X_centered, Y_centered, 1) -> image (u, v, 1).
+        """
+        P = self._run_inference(frame_bgr)
+        if P is None:
+            return None
+        H = P[:, [0, 1, 3]] 
+        return H
+
+
+if __name__ == "__main__":
+    # quick smoke test
+    bridge = PnLCalibBridge(device="cuda:0")
+    img = cv2.imread(str(PNLCALIB_PATH / "examples/messi_sample.png"))
+    H = bridge.get_homography(img)
+    print("H =\n", H)
+    print("H shape:", None if H is None else H.shape)
