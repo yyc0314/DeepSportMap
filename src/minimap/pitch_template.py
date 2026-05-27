@@ -3,8 +3,15 @@
 Pitch coordinates use corner-origin convention (matches src.projection.homography):
     (0, 0) = bottom-left corner, (105, 68) = top-right corner, units = meters.
 """
+import sys
+from pathlib import Path
+
 import cv2
 import numpy as np
+
+# allow running this file standalone
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
+from src.clustering.team_color import TEAM_DRAW_COLORS
 
 PITCH_LENGTH_M = 105.0
 PITCH_WIDTH_M = 68.0
@@ -90,7 +97,8 @@ def render_frame(detections):
         if d.get('pitch_xy') is None:
             continue
         X, Y = d['pitch_xy']
-        draw_player(canvas, X, Y)
+        color = TEAM_DRAW_COLORS.get(d.get('team_id'), TEAM_DRAW_COLORS[None])
+        draw_player(canvas, X, Y, color=color)
     return canvas
 
 

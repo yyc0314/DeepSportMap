@@ -32,10 +32,17 @@ from utils.utils_heatmap import (
 KP_THRESHOLD = 0.3434
 LINE_THRESHOLD = 0.7867
 
+# How many consecutive failed frames we keep reusing the last good H before
+# giving up. At 25 fps, 30 ≈ 1.2 s of "blind extrapolation" — enough to hide
+# brief low-angle / replay shots without leaking obviously stale poses.
+MAX_PERSIST_FRAMES = 30
+
 
 class PnLCalibBridge:
     def __init__(self, device="cuda:0"):
         self.device = device
+        self._last_good_H = None
+        self._failure_streak = 0
         cfg = yaml.safe_load(open(PNLCALIB_PATH / "config/hrnetv2_w48.yaml"))
         cfg_l = yaml.safe_load(open(PNLCALIB_PATH / "config/hrnetv2_w48_l.yaml"))
 
@@ -88,7 +95,7 @@ class PnLCalibBridge:
         P = K @ (R @ It)
         return P  # shape (3, 4)
 
-    def get_homography(self, frame_bgr):
+    def get_homography(self, frame_bgr, use_fallback=False):
         """Return 3x3 ground-plane homography H (centered-origin coords -> image),
         or None if calibration failed.
 
@@ -96,12 +103,24 @@ class PnLCalibBridge:
             P (3x4) maps (X, Y, Z, 1) -> image (u, v, 1).
             For Z=0 (ground plane), the Z column drops out, leaving a 3x3 H.
             H operates on (X_centered, Y_centered, 1) -> image (u, v, 1).
+
+        use_fallback: if True, when current frame fails to calibrate but a
+            previous frame succeeded within the last MAX_PERSIST_FRAMES,
+            return that last good H instead of None. Hides brief calibration
+            dropouts during replays / close-ups.
         """
         P = self._run_inference(frame_bgr)
-        if P is None:
-            return None
-        H = P[:, [0, 1, 3]] 
-        return H
+        if P is not None:
+            H = P[:, [0, 1, 3]]
+            self._last_good_H = H
+            self._failure_streak = 0
+            return H
+
+        self._failure_streak += 1
+        if use_fallback and self._last_good_H is not None \
+                and self._failure_streak <= MAX_PERSIST_FRAMES:
+            return self._last_good_H
+        return None
 
 
 if __name__ == "__main__":

@@ -44,7 +44,12 @@ SoccerNet/
 
 # Generated artifacts
 _pages/
+_pnlcalib_pages/
 output/
+demos/
+
+# Local-only scratch
+TODO_TOMORROW.md
 
 # Local-only docs (not for the public repo)
 CLAUDE.md
