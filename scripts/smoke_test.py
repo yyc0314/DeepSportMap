@@ -69,7 +69,7 @@ def test_pnlcalib():
 
 
 CHECKS = [
-    ("imports — all src.* modules",            test_imports),
+    ("imports --all src.* modules",            test_imports),
     ("minimap.draw_pitch returns canvas",      test_minimap),
     ("projection.image_to_pitch round-trip",   test_projection),
     ("clustering.TeamClusterer constructs",    test_clusterer),
