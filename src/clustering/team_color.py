@@ -114,6 +114,9 @@ class TeamClusterer:
         # TODO #2: stack buffer into (N, 2) array and fit KMeans.
         X = np.stack(self._buffer)
         self._kmeans = KMeans(n_clusters=self.n_teams, random_state=42, n_init=10).fit(X)
+        centers = self._kmeans.cluster_centers_
+        print(f"  [TeamClusterer] centers (H, S) = {centers.tolist()}")
+        print(f"  [TeamClusterer] center distance = {np.linalg.norm(centers[0] - centers[1]):.2f}")
         print(f"  [TeamClusterer] fitted on {len(self._buffer)} samples", f"centers={self._kmeans.cluster_centers_}")
         pass
 

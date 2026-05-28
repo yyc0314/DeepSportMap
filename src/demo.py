@@ -1,27 +1,33 @@
 """End-to-end demo: broadcast video -> tactical minimap.
 
 Pipeline per frame:
-    1. M1  PnLCalibBridge.get_homography(frame)          -> H (3x3) or None
-    2. M2  yolo_bytetrack.detect_and_track(frame)        -> list of detections
-    3. M3  projection.homography.project_bboxes(...)     -> add pitch_xy
-    4. M4  minimap.pitch_template.render_frame(...)      -> minimap canvas
+    M1  PnLCalibBridge.get_homography(frame)        -> H (3x3) or None
+    M2  yolo_bytetrack.detect_and_track(frame)      -> list of detections
+    M3  projection.homography.project_bboxes(...)   -> add pitch_xy
+    M4  minimap.pitch_template.render_frame(...)    -> minimap canvas
 
-The final output is the broadcast frame stitched side-by-side with the minimap.
+Output: broadcast frame stitched side-by-side with the minimap, written
+to an MP4. A live preview window can be toggled with --no-display.
+
+Usage:
+    python src/demo.py --input path/to/broadcast.mkv
+    python src/demo.py -i clip.mkv -o out.mp4 --device cpu --no-display
 """
+import argparse
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 import cv2
 import numpy as np
 
-# Make src.* importable when running this file directly
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.calibration.pnlcalib_bridge import PnLCalibBridge
 from src.detection.yolo_bytetrack import detect_and_track
 from src.projection.homography import project_bboxes
-from src.minimap.pitch_template import render_frame, MINIMAP_W, MINIMAP_H
+from src.minimap.pitch_template import render_frame
 from src.clustering.team_color import TeamClusterer
 
 
@@ -90,10 +96,23 @@ def process_video(input_path, output_path, device="cuda:0", display=False):
     print(f"Processed {frame_idx} frames in {elapsed:.1f}s = {avg_fps:.2f} FPS")
 
 
-if __name__ == "__main__":
-    # Adjust these paths
-    INPUT_VIDEO = r"C:\Dev\SoccerNet\england_epl\2014-2015\2015-05-17 - 18-00 Manchester United 1 - 1 Arsenal\2_720p.mkv"
-    from datetime import datetime
-    OUTPUT_VIDEO = f"demos/demo_{datetime.now():%Y%m%d_%H%M%S}.mp4"
+def main():
+    parser = argparse.ArgumentParser(description="DeepSportMap: broadcast -> tactical minimap demo")
+    parser.add_argument("--input", "-i", required=True,
+                        help="Path to input broadcast video (mkv/mp4/avi)")
+    parser.add_argument("--output", "-o", default=None,
+                        help="Output MP4 path (default: demos/demo_YYYYMMDD_HHMMSS.mp4)")
+    parser.add_argument("--device", default="cuda:0",
+                        help="Torch device, e.g. cuda:0 or cpu (default: cuda:0)")
+    parser.add_argument("--no-display", action="store_true",
+                        help="Disable the live preview window")
+    args = parser.parse_args()
 
-    process_video(INPUT_VIDEO, OUTPUT_VIDEO, device="cuda:0", display=True)
+    output_path = args.output or f"demos/demo_{datetime.now():%Y%m%d_%H%M%S}.mp4"
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+
+    process_video(args.input, output_path, device=args.device, display=not args.no_display)
+
+
+if __name__ == "__main__":
+    main()

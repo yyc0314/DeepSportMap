@@ -47,7 +47,7 @@ def image_to_pitch(u, v, H_centered):
     # Step 3: convert centered-origin -> corner-origin
     # Centered origin is at the pitch center (52.5, 34) in corner coords.
     X = Xc + PITCH_LENGTH / 2
-    Y = Yc + PITCH_WIDTH / 2
+    Y = PITCH_WIDTH / 2 - Yc
 
     return X, Y
 
