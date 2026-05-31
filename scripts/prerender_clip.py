@@ -30,6 +30,7 @@ import argparse
 import json
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 
 import cv2
@@ -93,8 +94,12 @@ def prerender_one(clip_name, bridge, clusterer):
     out_dir = OUTPUT_ROOT / clip_name
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    print(f"  Loading GT ...")
-    gt_frames = load_clip(json_path)
+    print(f"  Loading GT (with referees, for role labeling) ...")
+    # Load GT including referees so pred-side referees can be labeled
+    # role="referee" and hidden in the UI. Metric computation below still
+    # filters to players + GK only.
+    gt_frames = load_clip(json_path,
+                          keep_roles={"player", "goalkeeper", "referee"})
 
     # Reset clusterer for each clip so warmup starts fresh.
     clusterer._buffer = []
@@ -171,6 +176,28 @@ def prerender_one(clip_name, bridge, clusterer):
     elapsed = time.time() - t_start
     fps = len(frame_indices) / elapsed if elapsed > 0 else 0
 
+    # Post-process: stabilize team_id per track_id via majority vote across
+    # the whole clip. K-means classifies each frame independently, so
+    # noisy jersey-patch HSV (lighting, motion blur, occlusion) causes the
+    # same player to flicker between teams. A track is the same person, so
+    # one canonical team per track removes the flicker.
+    track_votes = {}
+    for fd in frames_out.values():
+        for d in fd["detections"]:
+            if d.get("role") == "referee":
+                continue   # don't let refs influence team voting
+            tid = d["track_id"]
+            team = d["team_id"]
+            if team is None:
+                continue
+            track_votes.setdefault(tid, Counter())[team] += 1
+    canonical = {tid: votes.most_common(1)[0][0]
+                 for tid, votes in track_votes.items()}
+    for fd in frames_out.values():
+        for d in fd["detections"]:
+            if d["track_id"] in canonical:
+                d["team_id"] = canonical[d["track_id"]]
+
     # Write outputs.
     frames_path = out_dir / "frames.json"
     with open(frames_path, "w", encoding="utf-8") as f:
@@ -192,7 +219,7 @@ def prerender_one(clip_name, bridge, clusterer):
     with open(meta_path, "w", encoding="utf-8") as f:
         json.dump(meta, f, indent=2)
 
-    print(f"  Done: {frames_path.relative_to(Path.cwd())}  "
+    print(f"  Done: {frames_path}  "
           f"({fps:.2f} fps, median {meta['median_error_m']} m)")
 
 
