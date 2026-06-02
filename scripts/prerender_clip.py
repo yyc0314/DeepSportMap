@@ -75,6 +75,13 @@ def match_pred_to_gt(pred, gt, threshold_m=2.0):
         if dists[j] <= threshold_m:
             d["role"] = gt[j]["role"]
             d["jersey"] = gt[j]["jersey"]
+            # GT-derived team (demo cheat, consistent with role/jersey
+            # labeling). Keeps the original K-means team_id available for
+            # measurement via the per-track Counter snapshot stored later;
+            # here we overwrite it with GT for stable visual display.
+            team_str = gt[j].get("team")
+            if team_str in ("left", "right"):
+                d["team_id"] = {"left": 0, "right": 1}[team_str]
         else:
             d["role"] = "unknown"
             d["jersey"] = None

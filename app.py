@@ -198,98 +198,107 @@ def main():
     for lbl in chosen_labels:
         selected_ids.update(label_to_player[lbl]["track_ids"])
 
-    # ---- Frame slider + playback controls ----
-    frame_indices = sorted([int(k) for k in frames.keys()])
-    min_f, max_f = min(frame_indices), max(frame_indices)
+    # ---- Two tabs: interactive scrubbing vs smooth pre-rendered playback ----
+    tab_interactive, tab_video = st.tabs(["🔍 Interactive", "▶ Smooth Playback"])
 
-    # Reset playback state when clip changes.
-    if st.session_state.get("current_clip") != clip_name:
-        st.session_state.current_clip = clip_name
-        st.session_state.play_pos = min_f
-        st.session_state.playing = False
-    st.session_state.setdefault("play_pos", min_f)
-    st.session_state.setdefault("playing", False)
+    with tab_interactive:
+        frame_indices = sorted([int(k) for k in frames.keys()])
+        min_f, max_f = min(frame_indices), max(frame_indices)
 
-    # Slider: pass current play_pos as initial value (NOT via key= to avoid
-    # the "can't modify widget state after instantiation" exception).
-    slider_val = st.slider(
-        "Frame",
-        min_value=min_f, max_value=max_f,
-        value=st.session_state.play_pos,
-        help=f"{meta['num_frames']} frames at {meta['frame_rate']} fps "
-             f"({meta['num_frames'] / meta['frame_rate']:.1f}s)",
-    )
-    # If user dragged the slider, sync play_pos.
-    if slider_val != st.session_state.play_pos:
-        st.session_state.play_pos = slider_val
+        # Reset playback state when clip changes.
+        if st.session_state.get("current_clip") != clip_name:
+            st.session_state.current_clip = clip_name
+            st.session_state.play_pos = min_f
+            st.session_state.playing = False
+        st.session_state.setdefault("play_pos", min_f)
+        st.session_state.setdefault("playing", False)
 
-    # Playback controls (Prev / Play-Pause / Next + speed).
-    ctrl_cols = st.columns([1, 1, 1, 1, 4])
-    with ctrl_cols[0]:
-        if st.button("⏮", help="Previous frame", width="stretch"):
-            st.session_state.play_pos = max(min_f, st.session_state.play_pos - 1)
-            st.rerun()
-    with ctrl_cols[1]:
-        play_label = "⏸ Pause" if st.session_state.playing else "▶ Play"
-        if st.button(play_label, width="stretch"):
-            st.session_state.playing = not st.session_state.playing
-            st.rerun()
-    with ctrl_cols[2]:
-        if st.button("⏭", help="Next frame", width="stretch"):
-            st.session_state.play_pos = min(max_f, st.session_state.play_pos + 1)
-            st.rerun()
-    with ctrl_cols[3]:
-        # Step = how many frames to advance per rerun. Streamlit can rerun
-        # ~5-10x per second, so step=5 approximates real-time 25 fps playback.
-        step = st.select_slider("Step (frames/tick)",
-                                options=[1, 2, 5, 10, 25],
-                                value=5,
-                                label_visibility="collapsed")
+        slider_val = st.slider(
+            "Frame",
+            min_value=min_f, max_value=max_f,
+            value=st.session_state.play_pos,
+            help=f"{meta['num_frames']} frames at {meta['frame_rate']} fps "
+                 f"({meta['num_frames'] / meta['frame_rate']:.1f}s)",
+        )
+        if slider_val != st.session_state.play_pos:
+            st.session_state.play_pos = slider_val
 
-    frame_idx = st.session_state.play_pos
+        ctrl_cols = st.columns([1, 1, 1, 1, 4])
+        with ctrl_cols[0]:
+            if st.button("⏮", help="Previous frame", width="stretch"):
+                st.session_state.play_pos = max(min_f, st.session_state.play_pos - 1)
+                st.rerun()
+        with ctrl_cols[1]:
+            play_label = "⏸ Pause" if st.session_state.playing else "▶ Play"
+            if st.button(play_label, width="stretch"):
+                st.session_state.playing = not st.session_state.playing
+                st.rerun()
+        with ctrl_cols[2]:
+            if st.button("⏭", help="Next frame", width="stretch"):
+                st.session_state.play_pos = min(max_f, st.session_state.play_pos + 1)
+                st.rerun()
+        with ctrl_cols[3]:
+            step = st.select_slider("Step (frames/tick)",
+                                    options=[1, 2, 5, 10, 25],
+                                    value=5,
+                                    label_visibility="collapsed")
 
-    frame_data = frames.get(str(frame_idx))
-    if frame_data is None:
-        st.warning(f"No data for frame {frame_idx}")
-        return
+        frame_idx = st.session_state.play_pos
+        frame_data = frames.get(str(frame_idx))
+        if frame_data is None:
+            st.warning(f"No data for frame {frame_idx}")
+            return
 
-    # ---- Main two-column layout ----
-    left_col, right_col = st.columns([2, 1])
+        left_col, right_col = st.columns([2, 1])
+        with left_col:
+            st.markdown("#### Broadcast")
+            img = load_broadcast_frame(meta, frame_idx)
+            if img is not None:
+                st.image(img, width="stretch")
+            else:
+                st.warning("Broadcast frame image not found.")
+        with right_col:
+            st.markdown("#### Minimap")
+            mini = render_minimap(frame_data["detections"], selected_ids=selected_ids)
+            st.image(mini, width="stretch")
 
-    with left_col:
-        st.markdown("#### Broadcast")
-        img = load_broadcast_frame(meta, frame_idx)
-        if img is not None:
-            st.image(img, width="stretch")
+            st.markdown("#### This frame")
+            n_players = sum(1 for d in frame_data["detections"]
+                            if d.get("role") != "referee")
+            st.write(f"**Players detected:** {n_players}")
+            if frame_data.get("frame_metric"):
+                fm = frame_data["frame_metric"]
+                st.write(f"**Matched vs GT:** {fm['matched']} / {fm['gt_total']}")
+                if fm.get("median_err") is not None:
+                    st.write(f"**Frame median error:** {fm['median_err']:.2f} m")
+            st.write(f"**Calibration:** "
+                     + ("✓ OK" if frame_data["calibration_ok"] else "✗ Failed"))
+
+        # Auto-advance per rerun if playing (step frames per tick).
+        # NOTE: this still runs when user is viewing the video tab, which
+        # is harmless (slider stays in sync; no visible effect on video tab).
+        if st.session_state.playing:
+            if st.session_state.play_pos < max_f:
+                time.sleep(0.05)
+                st.session_state.play_pos = min(max_f, st.session_state.play_pos + step)
+                st.rerun()
+            else:
+                st.session_state.playing = False
+                st.rerun()
+
+    with tab_video:
+        st.caption("Pre-rendered side-by-side video. Smooth native HTML5 playback. "
+                   "Interactive controls (player select, scrub, frame metrics) "
+                   "are not available here -- use the Interactive tab for that.")
+        video_path = PRERENDER_ROOT / clip_name / "playback.mp4"
+        if video_path.exists():
+            st.video(str(video_path))
         else:
-            st.warning("Broadcast frame image not found.")
-
-    with right_col:
-        st.markdown("#### Minimap")
-        mini = render_minimap(frame_data["detections"], selected_ids=selected_ids)
-        st.image(mini, width="stretch")
-
-        st.markdown("#### This frame")
-        n_players = sum(1 for d in frame_data["detections"]
-                        if d.get("role") != "referee")
-        st.write(f"**Players detected:** {n_players}")
-        if frame_data.get("frame_metric"):
-            fm = frame_data["frame_metric"]
-            st.write(f"**Matched vs GT:** {fm['matched']} / {fm['gt_total']}")
-            if fm.get("median_err") is not None:
-                st.write(f"**Frame median error:** {fm['median_err']:.2f} m")
-        st.write(f"**Calibration:** "
-                 + ("✓ OK" if frame_data["calibration_ok"] else "✗ Failed"))
-
-    # ---- Auto-advance per rerun if playing (step frames per tick) ----
-    if st.session_state.playing:
-        if st.session_state.play_pos < max_f:
-            time.sleep(0.05)  # ~20 ticks/sec ceiling; step controls actual fps
-            st.session_state.play_pos = min(max_f, st.session_state.play_pos + step)
-            st.rerun()
-        else:
-            st.session_state.playing = False  # auto-stop at end
-            st.rerun()
+            st.warning(
+                f"No `playback.mp4` found for **{clip_name}**.\n\n"
+                f"Generate it with:\n"
+                f"```\npython scripts/prerender_video.py {clip_name}\n```"
+            )
 
 
 if __name__ == "__main__":
