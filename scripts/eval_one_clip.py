@@ -51,7 +51,7 @@ def predict_frame(frame, bridge):
     return [d for d in dets if d.get("pitch_xy") is not None]
 
 
-def evaluate_clip(clip_name, device, max_frames, threshold):
+def evaluate_clip(clip_name, device, max_frames, threshold, max_persist_frames=30):
     clip_dir = GSR_ROOT / clip_name
     json_path = clip_dir / "Labels-GameState.json"
     img_dir = clip_dir / "img1"
@@ -65,8 +65,9 @@ def evaluate_clip(clip_name, device, max_frames, threshold):
     gt_frames = load_clip(json_path)
     print(f"      GT covers {len(gt_frames)} frames")
 
-    print(f"[2/3] Initializing pipeline (device={device})")
-    bridge = PnLCalibBridge(device=device)
+    print(f"[2/3] Initializing pipeline (device={device}, "
+          f"H-fallback={max_persist_frames} frames)")
+    bridge = PnLCalibBridge(device=device, max_persist_frames=max_persist_frames)
 
     frame_indices = sorted(gt_frames.keys())
     if max_frames:
@@ -143,11 +144,15 @@ def main():
                         help="Limit number of frames (default 100 for quick smoke; 0 = all)")
     parser.add_argument("--threshold", type=float, default=5.0,
                         help="Match-distance threshold in meters (default 5.0)")
+    parser.add_argument("--max-persist-frames", type=int, default=30,
+                        help="H fallback duration in frames (default 30; pass 0 to "
+                             "disable fallback for ablation comparison)")
     args = parser.parse_args()
 
     max_f = args.max_frames if args.max_frames > 0 else None
     evaluate_clip(args.clip, device=args.device, max_frames=max_f,
-                  threshold=args.threshold)
+                  threshold=args.threshold,
+                  max_persist_frames=args.max_persist_frames)
 
 
 if __name__ == "__main__":

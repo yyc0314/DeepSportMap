@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<!--
+DeepSportMap UI v1 mockup — static HTML for discussing layout.
+Open this file directly in a browser.
+
+This is NOT real Streamlit code. It's a design preview only.
+-->
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<title>DeepSportMap UI v1 mockup</title>
+<style>
+  body {
+    margin: 0;
+    background: #0e1117;
+    color: #fafafa;
+    font-family: -apple-system, "Segoe UI", "Microsoft JhengHei", sans-serif;
+  }
+  header {
+    padding: 16px 24px;
+    border-bottom: 1px solid #2a2e36;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  header h1 { margin: 0; font-size: 20px; font-weight: 600; }
+  header .clip-picker select {
+    background: #1c1f26;
+    color: #fafafa;
+    border: 1px solid #3a3f4b;
+    border-radius: 6px;
+    padding: 6px 10px;
+  }
+  .layout {
+    display: grid;
+    grid-template-columns: 1fr 320px;
+    gap: 16px;
+    padding: 16px;
+    height: calc(100vh - 70px);
+    box-sizing: border-box;
+  }
+  /* LEFT: broadcast viewer */
+  .left {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .broadcast {
+    flex: 1;
+    background: linear-gradient(180deg, #1a3d23 0%, #2a5a37 100%);
+    border-radius: 8px;
+    position: relative;
+    overflow: hidden;
+    border: 1px solid #2a2e36;
+  }
+  .broadcast .pitch-overlay {
+    position: absolute;
+    inset: 8% 4% 16% 4%;
+    border: 2px solid rgba(255,255,255,0.4);
+    border-radius: 2px;
+  }
+  .broadcast .pitch-overlay::before {
+    content: ''; position: absolute;
+    left: 50%; top: 0; bottom: 0;
+    width: 2px; background: rgba(255,255,255,0.4);
+  }
+  .broadcast .pitch-overlay::after {
+    content: ''; position: absolute;
+    left: 50%; top: 50%;
+    width: 80px; height: 80px;
+    border: 2px solid rgba(255,255,255,0.4);
+    border-radius: 50%;
+    transform: translate(-50%, -50%);
+  }
+  .bbox {
+    position: absolute;
+    border: 2px solid;
+    border-radius: 2px;
+  }
+  .bbox.team-left  { border-color: #e74c3c; }
+  .bbox.team-right { border-color: #3498db; }
+  .bbox.referee    { border-color: #f1c40f; }
+  .bbox.selected   { border-width: 3px; box-shadow: 0 0 0 2px #fff; }
+  .bbox-label {
+    position: absolute;
+    top: -18px; left: 0;
+    background: rgba(0,0,0,0.7);
+    color: white;
+    font-size: 10px;
+    padding: 1px 4px;
+    border-radius: 2px;
+    white-space: nowrap;
+  }
+  .trajectory {
+    position: absolute;
+    pointer-events: none;
+  }
+  .timeline {
+    height: 52px;
+    background: #1c1f26;
+    border: 1px solid #2a2e36;
+    border-radius: 8px;
+    padding: 8px 16px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .timeline .play {
+    background: #ff4b4b;
+    color: white;
+    border: none;
+    width: 32px; height: 32px;
+    border-radius: 50%;
+    cursor: pointer;
+    font-size: 14px;
+  }
+  .timeline .bar {
+    flex: 1;
+    height: 6px;
+    background: #2a2e36;
+    border-radius: 3px;
+    position: relative;
+  }
+  .timeline .bar .progress {
+    width: 32%;
+    height: 100%;
+    background: #ff4b4b;
+    border-radius: 3px;
+  }
+  .timeline .bar .dot {
+    position: absolute;
+    left: 32%;
+    top: 50%;
+    width: 12px; height: 12px;
+    background: #ff4b4b;
+    border-radius: 50%;
+    transform: translate(-50%, -50%);
+  }
+  .timeline .time { color: #999; font-size: 13px; font-variant-numeric: tabular-nums; }
+  /* RIGHT: side panel */
+  .right {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .card {
+    background: #1c1f26;
+    border: 1px solid #2a2e36;
+    border-radius: 8px;
+    padding: 14px 16px;
+  }
+  .card h2 {
+    margin: 0 0 10px 0;
+    font-size: 13px;
+    color: #999;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    font-weight: 600;
+  }
+  .metric-row {
+    display: flex;
+    justify-content: space-between;
+    padding: 4px 0;
+    font-size: 14px;
+  }
+  .metric-row .key { color: #999; }
+  .metric-row .val { font-variant-numeric: tabular-nums; font-weight: 600; }
+  .player-group { margin-bottom: 10px; }
+  .player-group .group-title {
+    display: flex; align-items: center; gap: 8px;
+    font-size: 13px; font-weight: 600;
+    margin-bottom: 4px;
+  }
+  .dot-color { width: 12px; height: 12px; border-radius: 50%; }
+  .dot-color.team-left  { background: #e74c3c; }
+  .dot-color.team-right { background: #3498db; }
+  .dot-color.referee    { background: #f1c40f; }
+  .player-row {
+    padding: 4px 8px 4px 24px;
+    font-size: 13px;
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  .player-row:hover { background: #2a2e36; }
+  .player-row.selected { background: #2a3548; color: #82a4ff; }
+  /* Minimap card */
+  .minimap-card .canvas {
+    aspect-ratio: 105 / 68;
+    background: linear-gradient(180deg, #244531 0%, #2f5a3c 100%);
+    border-radius: 4px;
+    position: relative;
+    margin-top: 6px;
+  }
+  .minimap-card .pitch-outline {
+    position: absolute; inset: 4%;
+    border: 1.5px solid rgba(255,255,255,0.6);
+  }
+  .minimap-card .pitch-outline::before {
+    content: ''; position: absolute;
+    left: 50%; top: 0; bottom: 0;
+    width: 1.5px; background: rgba(255,255,255,0.6);
+  }
+  .minimap-card .pitch-outline::after {
+    content: ''; position: absolute;
+    left: 50%; top: 50%;
+    width: 28%; height: 42%;
+    border: 1.5px solid rgba(255,255,255,0.6);
+    border-radius: 50%;
+    transform: translate(-50%, -50%);
+  }
+  .mini-dot {
+    position: absolute;
+    width: 10px; height: 10px;
+    border-radius: 50%;
+    transform: translate(-50%, -50%);
+  }
+  .mini-dot.team-left  { background: #e74c3c; }
+  .mini-dot.team-right { background: #3498db; }
+  .mini-dot.selected { box-shadow: 0 0 0 2px white; }
+  .mode-toggle {
+    display: flex; gap: 6px;
+    margin-top: 8px;
+    font-size: 12px;
+  }
+  .mode-toggle button {
+    flex: 1;
+    background: #2a2e36;
+    color: #aaa;
+    border: 1px solid #3a3f4b;
+    border-radius: 4px;
+    padding: 6px;
+    cursor: pointer;
+  }
+  .mode-toggle button.active {
+    background: #2a3548; color: #82a4ff; border-color: #82a4ff;
+  }
+  .heatmap-overlay {
+    position: absolute;
+    width: 50%; height: 60%;
+    left: 30%; top: 25%;
+    background: radial-gradient(ellipse at center,
+      rgba(255,150,50,0.7) 0%,
+      rgba(255,200,50,0.4) 40%,
+      rgba(255,255,50,0.15) 70%,
+      transparent 100%);
+    pointer-events: none;
+  }
+  .note {
+    font-size: 11px;
+    color: #6a6f7a;
+    padding: 8px 12px;
+    background: #181a20;
+    border-radius: 4px;
+    border-left: 3px solid #3a3f4b;
+    margin-top: 8px;
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>⚽ DeepSportMap</h1>
+  <div class="clip-picker">
+    <label style="font-size:13px; color:#999; margin-right:8px;">Clip:</label>
+    <select>
+      <option>SNGS-147 (Man Utd vs Arsenal — wide rally)</option>
+      <option>SNGS-021 (Bayern vs Benfica — close-up demo)</option>
+      <option>SNGS-080 (Real Madrid penalty area)</option>
+    </select>
+  </div>
+</header>
+
+<div class="layout">
+
+  <!-- LEFT: broadcast video viewer -->
+  <div class="left">
+    <div class="broadcast">
+      <div class="pitch-overlay"></div>
+
+      <!-- example player bboxes -->
+      <div class="bbox team-left" style="left:18%; top:42%; width:6%; height:14%;">
+        <span class="bbox-label">#20 Team L</span>
+      </div>
+      <div class="bbox team-left selected" style="left:32%; top:55%; width:7%; height:16%;">
+        <span class="bbox-label">#44 Team L ← selected</span>
+      </div>
+      <div class="bbox team-right" style="left:55%; top:38%; width:6%; height:14%;">
+        <span class="bbox-label">#15 Team R</span>
+      </div>
+      <div class="bbox team-right" style="left:68%; top:50%; width:6%; height:14%;">
+        <span class="bbox-label">#7 Team R</span>
+      </div>
+      <div class="bbox referee" style="left:80%; top:35%; width:5%; height:13%;">
+        <span class="bbox-label">Referee</span>
+      </div>
+
+      <!-- trajectory tail for selected player (svg overlay) -->
+      <svg class="trajectory" width="100%" height="100%" style="top:0;left:0;">
+        <path d="M 200 350 Q 280 330 350 380 T 460 420"
+              stroke="#e74c3c" stroke-width="3" fill="none"
+              stroke-linecap="round" opacity="0.8"
+              stroke-dasharray="0" />
+        <circle cx="460" cy="420" r="5" fill="#e74c3c"/>
+      </svg>
+    </div>
+
+    <div class="timeline">
+      <button class="play">▶</button>
+      <div class="bar">
+        <div class="progress"></div>
+        <div class="dot"></div>
+      </div>
+      <div class="time">00:09 / 00:30</div>
+    </div>
+  </div>
+
+  <!-- RIGHT: panel -->
+  <div class="right">
+
+    <div class="card">
+      <h2>📊 Metrics (live)</h2>
+      <div class="metric-row"><span class="key">Frame</span><span class="val">247 / 750</span></div>
+      <div class="metric-row"><span class="key">Median error</span><span class="val">0.68 m</span></div>
+      <div class="metric-row"><span class="key">Matched ratio</span><span class="val">83.3%</span></div>
+      <div class="metric-row"><span class="key">Pipeline FPS</span><span class="val">18.2</span></div>
+    </div>
+
+    <div class="card">
+      <h2>👥 Players</h2>
+      <div class="player-group">
+        <div class="group-title"><div class="dot-color team-left"></div> Team Left</div>
+        <div class="player-row">☐ #20</div>
+        <div class="player-row selected">☑ #44 (selected)</div>
+        <div class="player-row">☐ GK</div>
+      </div>
+      <div class="player-group">
+        <div class="group-title"><div class="dot-color team-right"></div> Team Right</div>
+        <div class="player-row">☐ #15</div>
+        <div class="player-row">☐ #7</div>
+      </div>
+      <div class="player-group">
+        <div class="group-title"><div class="dot-color referee"></div> Referees (hidden from minimap)</div>
+        <div class="player-row" style="color:#666;">3 detected</div>
+      </div>
+    </div>
+
+    <div class="card minimap-card">
+      <h2>🗺️ Minimap</h2>
+      <div class="mode-toggle">
+        <button>Live positions</button>
+        <button class="active">Selected player heatmap</button>
+      </div>
+      <div class="canvas">
+        <div class="pitch-outline"></div>
+        <!-- heatmap (because a player is selected) -->
+        <div class="heatmap-overlay"></div>
+        <!-- show selected player current position -->
+        <div class="mini-dot team-left selected" style="left:55%; top:48%;"></div>
+      </div>
+      <div class="note">
+        Heatmap = selected player's accumulated positions over the clip.
+        Toggle to "Live positions" to see all players in current frame.
+      </div>
+    </div>
+
+  </div>
+</div>
+
+</body>
+</html>

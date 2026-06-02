@@ -37,8 +37,16 @@ PITCH_WIDTH = 68.0
 KEEP_ROLES = {"player", "goalkeeper"}
 
 
-def load_clip(json_path):
+def load_clip(json_path, keep_roles=None):
     """Parse one Labels-GameState.json.
+
+    Args:
+        json_path: path to Labels-GameState.json
+        keep_roles: set of role strings to keep. Defaults to
+                    {'player', 'goalkeeper'}.
+                    Pass {'player', 'goalkeeper', 'referee'} when referee
+                    labels are needed (e.g. UI labeling); the caller is
+                    responsible for excluding refs from metric computation.
 
     Returns:
         dict[int, list[dict]] keyed by 1-based frame index.
@@ -46,6 +54,9 @@ def load_clip(json_path):
             {'track_id': int, 'pitch_xy': (X, Y), 'team': str|None,
              'role': str, 'jersey': str|None}
     """
+    if keep_roles is None:
+        keep_roles = KEEP_ROLES
+
     with open(json_path, "r", encoding="utf-8") as f:
         data = json.load(f)
 
@@ -53,13 +64,7 @@ def load_clip(json_path):
 
     for ann in data["annotations"]:
 
-        # TODO 1: skip rows we don't want.
-        # Two conditions, either of them true -> continue:
-        #   (a) ann.get("supercategory") != "object"
-        #       drops pitch-line annotations (their supercategory is "pitch")
-        #   (b) ann["attributes"]["role"] not in KEEP_ROLES
-        #       drops ball and referee
-        if ann.get("supercategory") != "object" or ann["attributes"]["role"] not in KEEP_ROLES:
+        if ann.get("supercategory") != "object" or ann["attributes"]["role"] not in keep_roles:
             continue
 
         # TODO 2: parse frame index from image_id.

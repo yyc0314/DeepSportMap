@@ -68,7 +68,38 @@ def draw_pitch():
     pt_rp_tr = world_to_pixel(105, 54.16)
     cv2.rectangle(img, pt_rp_bl, pt_rp_tr, LINE_COLOR, LINE_THICKNESS)
 
+    # 小禁區 (goal area): 5.5 m deep, extends 5.5 m beyond each goal post.
+    # Goal posts at Y = 30.34 and 37.66 -> goal area spans Y = 24.84 to 43.16.
+    # Left small box: X = 0 to 5.5
+    cv2.rectangle(img, world_to_pixel(0, 24.84), world_to_pixel(5.5, 43.16),
+                  LINE_COLOR, LINE_THICKNESS)
+    # Right small box: X = 99.5 to 105
+    cv2.rectangle(img, world_to_pixel(99.5, 24.84), world_to_pixel(105, 43.16),
+                  LINE_COLOR, LINE_THICKNESS)
+
+    # 禁區弧(penalty arcs / "D"): radius 9.15 m centered on penalty spot.
+    # Only the part outside the penalty area is visible. Penalty spot is
+    # 11 m from goal line; box extends 16.5 m, so the arc-vs-box-edge
+    # half-angle = acos((16.5 - 11) / 9.15) ~ 53 degrees.
+    PENALTY_RADIUS = 9.15
+    arc_half_deg = float(np.degrees(np.arccos((16.5 - 11) / PENALTY_RADIUS)))
+    _draw_arc_world(img, 11, 34, PENALTY_RADIUS, -arc_half_deg, arc_half_deg)
+    _draw_arc_world(img, 105 - 11, 34, PENALTY_RADIUS,
+                    180 - arc_half_deg, 180 + arc_half_deg)
+
     return img
+
+
+def _draw_arc_world(img, cx_m, cy_m, radius_m, angle_start_deg, angle_end_deg,
+                    num_points=30):
+    """Draw an arc by sampling points in world coords (Y-up math convention),
+    converting each to pixel, and connecting with polylines."""
+    angles = np.linspace(angle_start_deg, angle_end_deg, num_points)
+    pts = [world_to_pixel(cx_m + radius_m * np.cos(np.radians(a)),
+                          cy_m + radius_m * np.sin(np.radians(a)))
+           for a in angles]
+    cv2.polylines(img, [np.array(pts, dtype=np.int32)], False,
+                  LINE_COLOR, LINE_THICKNESS)
 
 
 def draw_player(img, X, Y, color=(0, 0, 255), radius=5):

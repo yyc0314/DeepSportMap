@@ -47,6 +47,7 @@ _pages/
 _pnlcalib_pages/
 output/
 demos/
+prerendered/
 
 # Local-only scratch
 TODO_TOMORROW.md

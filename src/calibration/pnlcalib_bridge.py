@@ -32,15 +32,17 @@ from utils.utils_heatmap import (
 KP_THRESHOLD = 0.3434
 LINE_THRESHOLD = 0.7867
 
-# How many consecutive failed frames we keep reusing the last good H before
-# giving up. At 25 fps, 30 ≈ 1.2 s of "blind extrapolation" — enough to hide
-# brief low-angle / replay shots without leaking obviously stale poses.
+# Default for how many consecutive failed frames we keep reusing the last
+# good H before giving up. At 25 fps, 30 ≈ 1.2 s of "blind extrapolation"
+# -- enough to hide brief low-angle / replay shots without leaking obviously
+# stale poses. Can be overridden per PnLCalibBridge instance for ablation.
 MAX_PERSIST_FRAMES = 30
 
 
 class PnLCalibBridge:
-    def __init__(self, device="cuda:0"):
+    def __init__(self, device="cuda:0", max_persist_frames=MAX_PERSIST_FRAMES):
         self.device = device
+        self.max_persist_frames = max_persist_frames
         self._last_good_H = None
         self._failure_streak = 0
         cfg = yaml.safe_load(open(PNLCALIB_PATH / "config/hrnetv2_w48.yaml"))
@@ -118,7 +120,7 @@ class PnLCalibBridge:
 
         self._failure_streak += 1
         if use_fallback and self._last_good_H is not None \
-                and self._failure_streak <= MAX_PERSIST_FRAMES:
+                and self._failure_streak <= self.max_persist_frames:
             return self._last_good_H
         return None
 

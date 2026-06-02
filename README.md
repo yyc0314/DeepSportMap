@@ -99,6 +99,28 @@ python scripts/smoke_test.py
 You should see every check report `OK`. First run downloads YOLOv8m
 weights (~50MB) and loads PnLCalib weights (~500MB), so allow ~30s.
 
+## Results (SoccerNet-GSR test split)
+
+Evaluated end-to-end on **49 SoccerNet-GSR test clips** (each ~30 s at 25 fps, 1920×1080).
+
+| Metric | Value |
+|---|---|
+| Median position error (across all matched pairs) | **0.52 m** |
+| Worst clip median error | 0.95 m  *(every clip sub-meter)* |
+| Best clip median error | 0.35 m |
+| Mean matched ratio | 83.3 % |
+| Real-time throughput (`demo.py`) | > 15 FPS on consumer GPU |
+
+**Failure mode (empirically characterized)** — when calibration succeeds the
+pipeline emits sub-meter accurate positions; when it fails, no output is
+emitted rather than a degraded estimate. The matched-ratio variance is
+dominated by calibration robustness, not by projection accuracy.
+
+**Action-class correlation** (`scripts/analyze_action_class.py`): Goal /
+Penalty clips show 25-28 % calibration failure rate vs < 2 % for continuous
+play (Throw-in, Clearance, Substitution), quantifying that failures
+concentrate in camera modes that trigger replay slow-motion and close-ups.
+
 ## How to run
 
 End-to-end demo on any broadcast clip:
@@ -118,34 +140,83 @@ Options:
 | `--device cpu` | Run without GPU (much slower) |
 | `--no-display` | Skip preview window (for headless batch runs) |
 
+### Interactive UI (Streamlit)
+
+```powershell
+# 1. Pre-render the per-frame detection + minimap data for the clips you want
+python scripts/prerender_clip.py SNGS-119 SNGS-147 SNGS-148
+# 2. (Optional) Pre-render a side-by-side MP4 for the "Smooth Playback" tab
+python scripts/prerender_video.py SNGS-119 SNGS-147 SNGS-148
+# 3. Launch the UI
+streamlit run app.py
+```
+
+Two tabs: **Interactive** (clip picker, frame slider, player-highlight
+multiselect, per-frame metrics) and **Smooth Playback** (native HTML5
+video of the side-by-side rendering, no interactivity).
+
+### Evaluation
+
+```powershell
+# Single clip
+python scripts/eval_one_clip.py SNGS-147 --max-frames 0
+
+# All 49 clips, output CSV
+python scripts/eval_all_clips.py --all --max-frames 0
+
+# H-fallback ablation (compare with/without our persistence mechanism)
+python scripts/eval_one_clip.py SNGS-148 --max-persist-frames 30   # baseline
+python scripts/eval_one_clip.py SNGS-148 --max-persist-frames 0    # no fallback
+
+# Failure-mode correlation by GSR action class
+python scripts/analyze_action_class.py eval_results_YYYYMMDD_HHMMSS.csv
+
+# K-means team-assignment accuracy (without GT cheat)
+python scripts/analyze_team_accuracy.py SNGS-119 SNGS-147 SNGS-148
+```
+
 ## Project structure
 
 ```
 src/
-  calibration/     M1: PnLCalib wrapper, returns 3x3 H per frame
+  calibration/     M1: PnLCalib wrapper, returns 3x3 H per frame (+ 30-f fallback)
   detection/       M2: YOLOv8 + ByteTrack
-  clustering/      M2b: K-means jersey color -> team_id
+  clustering/      M2b: K-means jersey color -> team_id (+ track-level vote)
   projection/      M3: bbox -> pitch (X, Y) in meters
-  minimap/         M4: top-down OpenCV renderer
-  demo.py          End-to-end CLI entry point
-eval/              SoccerNet-GSR evaluation (in progress)
+  minimap/         M4: top-down OpenCV renderer (pitch lines, areas, arcs)
+  eval/            Evaluation library: load_gsr.py + metrics.py
+  demo.py          End-to-end CLI: broadcast -> side-by-side MP4
+app.py             Streamlit UI (Interactive + Smooth Playback tabs)
 scripts/
-  download_soccernet.py   Pull SoccerNet-GSR test split
-  probe_pitch_axis.py     Click landmarks to verify H axes
-  smoke_test.py           Env sanity check
+  smoke_test.py            Env sanity check (6 module checks)
+  download_soccernet.py    Pull SoccerNet-GSR test split
+  probe_pitch_axis.py      Click landmarks to verify H axes (debug tool)
+  prerender_clip.py        Dump per-frame JSON for the UI (uses GT oracle
+                           for role/jersey/team labels in display)
+  prerender_video.py       Pre-render side-by-side MP4 for the Smooth tab
+  eval_one_clip.py         Per-clip evaluation against GSR GT
+  eval_all_clips.py        Batch eval; writes CSV across all clips
+  analyze_action_class.py  Group eval CSV by GSR action_class
+  analyze_team_accuracy.py K-means team-assignment accuracy vs GT
 ```
 
 ## Known limitations (v1)
 
 - **Replay / close-up shots**: M1 fails when no pitch lines are visible;
-  the pipeline falls back to the last good `H` for ~30 frames then drops
-  detections.
-- **Team color clustering**: K-means on HSV fails when jerseys are
-  similar (white vs. light grey) or when goalkeepers and referees are
-  not excluded before clustering.
-- **Ball detection**: out of v1 scope (YOLO COCO `person` only).
-- **Domain gap**: pretrained on European broadcast data (SoccerNet);
-  generalization to Taiwan grassroots broadcasts (企甲, 木蘭) untested.
+  the pipeline falls back to the last good `H` for up to 30 frames, then
+  drops detections rather than emit a stale estimate (fail-safe behavior).
+- **Team color clustering baseline**: K-means on HSV jersey patches is
+  noisy and degrades on similar jerseys or unusual goalkeeper colors.
+  Track-level majority voting mitigates per-frame flicker, but stable
+  cross-track team identity requires future jersey-number OCR.
+- **UI uses GT oracle for role / jersey / team labels** (demo cheat).
+  Position numbers in the Results section are real pipeline output;
+  visualization stability is enabled by GT labels because automated
+  role / jersey / team inference is Future Work. K-means baseline
+  accuracy is reported separately via `analyze_team_accuracy.py`.
+- **Ball detection**: out of v1 scope (YOLO COCO `person` class only).
+- **Domain gap**: pretrained on European broadcasts (SoccerNet);
+  generalization to Taiwan-domain broadcasts (企甲, 木蘭) untested.
 
 ## Roadmap
 
