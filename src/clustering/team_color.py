@@ -82,7 +82,15 @@ class TeamClusterer:
         return self._kmeans is not None
 
     def process(self, frame_bgr, detections):
-        """Add 'team_id' (int or None) to each detection in-place; return list."""
+        """Add 'team_id' (int or None) to each detection in-place; return list.
+
+        Detections whose pitch_xy is in the goal-area zone (within 5m of
+        either goal line, i.e. X < 5 or X > 100) are EXCLUDED from the
+        warmup buffer used to fit K-means. They are the most likely
+        goalkeepers, whose anomalous jersey colors pull the cluster
+        centers off the two outfield teams. They still get a team_id at
+        prediction time -- we just don't let them poison the fit.
+        """
         self._frames_seen += 1
 
         for det in detections:
@@ -92,11 +100,15 @@ class TeamClusterer:
                 continue
 
             if not self.is_ready:
-                # warmup: accumulate, don't classify yet
-                self._buffer.append(color)
+                # Warmup: accumulate samples, but skip likely goalkeepers.
+                pitch_xy = det.get('pitch_xy')
+                is_likely_gk = (pitch_xy is not None and
+                                (pitch_xy[0] < 5.0 or pitch_xy[0] > 100.0))
+                if not is_likely_gk:
+                    self._buffer.append(color)
                 det['team_id'] = None
             else:
-                # post-warmup: predict
+                # Post-warmup: predict for ALL detections (incl. likely GKs).
                 det['team_id'] = self._predict(color)
 
         # End of warmup -> fit

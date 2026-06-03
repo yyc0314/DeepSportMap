@@ -88,6 +88,96 @@ def match_pred_to_gt(pred, gt, threshold_m=2.0):
     return pred
 
 
+def _merge_tracklets(frames_out, gap_frames=30, dist_m=5.0):
+    """Greedy tracklet merging: link short tracks that look like the same
+    player split by a brief occlusion.
+
+    A tracklet is identified by track_id and characterized by
+    (start_frame, end_frame, start_xy, end_xy, team_id, role).
+
+    Merge condition for A -> B:
+        - 0 < (B.start_frame - A.end_frame) <= gap_frames  (small temporal gap)
+        - distance(A.end_xy, B.start_xy) <= dist_m         (close in space)
+        - A.team_id == B.team_id (or one is None)          (consistent team)
+        - A.role != "referee" and B.role != "referee"       (don't merge refs)
+
+    When merged, all detections with B's track_id are relabeled to A's.
+    Returns number of merges applied.
+    """
+    # Step 1: build per-tracklet summary.
+    tracklets = {}  # track_id -> dict
+    for fidx_str in sorted(frames_out.keys(), key=int):
+        fidx = int(fidx_str)
+        for d in frames_out[fidx_str]["detections"]:
+            if d.get("role") == "referee":
+                continue
+            xy = d.get("pitch_xy")
+            if xy is None:
+                continue
+            tid = d["track_id"]
+            if tid not in tracklets:
+                tracklets[tid] = {
+                    "start_f": fidx, "end_f": fidx,
+                    "start_xy": tuple(xy), "end_xy": tuple(xy),
+                    "team_id": d.get("team_id"),
+                }
+            else:
+                tracklets[tid]["end_f"] = fidx
+                tracklets[tid]["end_xy"] = tuple(xy)
+
+    # Step 2: greedy pass — for each tracklet (sorted by end_f), look for
+    # a future tracklet that's close in time + space + same team.
+    sorted_by_end = sorted(tracklets.items(), key=lambda kv: kv[1]["end_f"])
+    merges = {}                  # old_tid -> resolved canonical_tid
+    consumed = set()             # tracklets already merged into something
+
+    def resolve(tid):
+        """Follow merge chain to the canonical track_id."""
+        while tid in merges:
+            tid = merges[tid]
+        return tid
+
+    for a_tid, a in sorted_by_end:
+        a_canonical = resolve(a_tid)
+        # Candidates: tracklets starting after A ends, sorted by start_f.
+        for b_tid, b in sorted(tracklets.items(), key=lambda kv: kv[1]["start_f"]):
+            if b_tid == a_tid or b_tid in consumed:
+                continue
+            if b["start_f"] <= a["end_f"]:
+                continue                                     # overlapping
+            gap = b["start_f"] - a["end_f"]
+            if gap > gap_frames:
+                continue                                     # too far in time
+            # spatial distance
+            dx = b["start_xy"][0] - a["end_xy"][0]
+            dy = b["start_xy"][1] - a["end_xy"][1]
+            if (dx * dx + dy * dy) ** 0.5 > dist_m:
+                continue                                     # too far in space
+            # team consistency
+            a_team = tracklets[a_canonical]["team_id"]
+            if a_team is not None and b["team_id"] is not None:
+                if a_team != b["team_id"]:
+                    continue
+            # Accept merge: b's track_id resolves to a's canonical.
+            merges[b_tid] = a_canonical
+            consumed.add(b_tid)
+            # Update canonical tracklet's end to b's end (so chain continues).
+            tracklets[a_canonical]["end_f"] = b["end_f"]
+            tracklets[a_canonical]["end_xy"] = b["end_xy"]
+            break        # one merge per A this pass
+
+    if not merges:
+        return 0
+
+    # Step 3: apply renames to all detections.
+    for fd in frames_out.values():
+        for d in fd["detections"]:
+            tid = d["track_id"]
+            if tid in merges:
+                d["track_id"] = resolve(tid)
+    return len(merges)
+
+
 def prerender_one(clip_name, bridge, clusterer):
     """Pre-render a single clip, write JSON outputs."""
     clip_dir = GSR_ROOT / clip_name
@@ -204,6 +294,21 @@ def prerender_one(clip_name, bridge, clusterer):
         for d in fd["detections"]:
             if d["track_id"] in canonical:
                 d["team_id"] = canonical[d["track_id"]]
+
+    # Post-process: tracklet merging. ByteTrack occasionally drops a track
+    # (occlusion, off-screen, motion blur) and reassigns a new track_id
+    # when the player reappears. Same-person across two track_ids hurts
+    # team-vote stability and UI player-list deduplication. We merge two
+    # tracklets (A, B) when:
+    #   (i)   B starts <= GAP_FRAMES after A ends (not overlapping)
+    #   (ii)  start position of B is within DIST_M of end position of A
+    #   (iii) A and B share the same canonical team_id
+    # Single greedy pass: each A merges with at most one B per iteration.
+    GAP_FRAMES = 30      # ~1.2 s at 25 fps -- typical short occlusion window
+    DIST_M = 5.0         # players don't teleport > 5m in a brief occlusion
+
+    n_merges = _merge_tracklets(frames_out, GAP_FRAMES, DIST_M)
+    print(f"  [TrackletMerging] merged {n_merges} tracklets")
 
     # Write outputs.
     frames_path = out_dir / "frames.json"
