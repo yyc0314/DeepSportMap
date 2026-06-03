@@ -103,6 +103,8 @@ weights (~50MB) and loads PnLCalib weights (~500MB), so allow ~30s.
 
 Evaluated end-to-end on **49 SoccerNet-GSR test clips** (each ~30 s at 25 fps, 1920×1080).
 
+### Position accuracy
+
 | Metric | Value |
 |---|---|
 | Median position error (across all matched pairs) | **0.52 m** |
@@ -111,15 +113,60 @@ Evaluated end-to-end on **49 SoccerNet-GSR test clips** (each ~30 s at 25 fps, 1
 | Mean matched ratio | 83.3 % |
 | Real-time throughput (`demo.py`) | > 15 FPS on consumer GPU |
 
-**Failure mode (empirically characterized)** — when calibration succeeds the
-pipeline emits sub-meter accurate positions; when it fails, no output is
-emitted rather than a degraded estimate. The matched-ratio variance is
-dominated by calibration robustness, not by projection accuracy.
+### K-means team-assignment baseline (49 clips, no GT cheat)
 
-**Action-class correlation** (`scripts/analyze_action_class.py`): Goal /
-Penalty clips show 25-28 % calibration failure rate vs < 2 % for continuous
-play (Throw-in, Clearance, Substitution), quantifying that failures
-concentrate in camera modes that trigger replay slow-motion and close-ups.
+| Metric | Value |
+|---|---|
+| Mean accuracy | **66.8 %** (median 66.2 %) |
+| Range | 50.0 % -- 89.2 % |
+| Clips below 60 % (essentially random) | **10 / 49 (20.4 %)** |
+| Clips above 80 % (clean separation) | 4 / 49 (8.2 %) |
+
+Quantifies the limit of jersey-color-only team assignment; motivates
+jersey-number OCR and appearance-based re-identification as Future Work.
+
+### Engineering: H-persistence fallback ablation (on calibration-hostile clip SNGS-148)
+
+| Setting | Frame coverage | Matched ratio | Median error |
+|---|---|---|---|
+| Fallback **30 frames** (ours) | 72.0 % | 54.9 % | 0.68 m |
+| Fallback **0 frames** (raw PnLCalib) | 63.7 % | 51.9 % | 0.65 m |
+| **Engineering gain** | **+8.3 pp (23 % relative)** | +3.0 pp | +0.03 m |
+
+Recovers 23 % of frames that would otherwise be blind, at negligible
+accuracy cost on the recovered (marginal) frames.
+
+### Threshold sensitivity (on clean clip SNGS-119)
+
+Matched ratio rises only marginally from 87.0 % at 2 m threshold to 90.4 %
+at 10 m; median error stays flat at 0.33-0.35 m. The narrow envelope
+across a 5× threshold range is direct quantitative evidence of **bimodal
+matching**: predictions cluster tightly around GT (< 2 m) or are entirely
+unmatched (> 10 m), with little in between -- empirically validating the
+fail-safe binary failure mode.
+
+### Action-class failure correlation (`scripts/analyze_action_class.py`)
+
+Goal / Penalty clips show 25-28 % calibration failure rate vs < 2 % for
+continuous play (Throw-in, Clearance, Substitution). The 36-point
+matched-ratio gap between best (Shots off target, 91 %) and worst (Goal,
+55 %) localizes failures to camera-mode changes (replay slow-motion +
+close-ups), motivating a shot-type classifier as Future Work.
+
+### Comparison vs State-of-the-Art
+
+The SoccerNet-GSR SOTA is held by [Golovkin et al., CVPRW 2025] who
+fine-tune detection, use SegFormer-based parametric calibration, and add
+jersey-number OCR. Our design point is complementary rather than
+competitive: **pretrained off-the-shelf components, no fine-tuning,
+single-developer reproducibility, deployment-oriented**. The performance
+gap between our baseline (0.52 m median error) and their SOTA quantifies
+the value of dataset-specific training plus specialized OCR; our system
+provides a directly deployable starting point for grassroots use cases
+where SOTA-grade resources are unavailable.
+
+Reference figures for these results are in `figures/` (run
+`python scripts/plot_analyses.py` to regenerate).
 
 ## How to run
 
@@ -225,6 +272,15 @@ scripts/
 - **v2 (next semester)**: fine-tune HRNet on Taiwan-domain calibration
   data, jersey-number OCR for stable team identity, ball-detection
   branch, live RTMP input mode.
+
+## References
+
+- Somers et al., "SoccerNet Game State Reconstruction: End-to-End Athlete
+  Tracking and Identification on a Minimap." CVPR Workshops 2024.
+  arXiv:2404.11335 -- the GSR-Baseline whose architecture we mirror.
+- Golovkin et al., "From Broadcast to Minimap: Achieving State-of-the-Art
+  SoccerNet Game State Reconstruction." CVPR Workshops 2025,
+  pp. 6074-6084. arXiv:2504.06357 -- current SOTA reference for comparison.
 
 ## Credits
 

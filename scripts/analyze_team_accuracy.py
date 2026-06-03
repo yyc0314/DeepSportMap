@@ -16,8 +16,10 @@ Usage:
     python scripts/analyze_team_accuracy.py SNGS-119 SNGS-147 SNGS-148
 """
 import argparse
+import csv
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 import cv2
@@ -127,27 +129,59 @@ def analyze_clip(clip_name, bridge, max_frames=None):
 
 def main():
     parser = argparse.ArgumentParser(description="K-means team-assignment accuracy vs GT")
-    parser.add_argument("clips", nargs="+", help="Clip names, e.g. SNGS-119")
+    parser.add_argument("clips", nargs="*", help="Clip names, e.g. SNGS-119. Ignored if --all.")
+    parser.add_argument("--all", action="store_true",
+                        help="Run on every SNGS-* clip found under GSR_ROOT.")
     parser.add_argument("--device", default="cuda:0")
     parser.add_argument("--max-frames", type=int, default=None,
                         help="Optional cap per clip (default: all frames)")
+    parser.add_argument("--output", "-o", default=None,
+                        help="CSV output (default: team_accuracy_<timestamp>.csv)")
     args = parser.parse_args()
 
+    if args.all:
+        clip_names = sorted([p.name for p in GSR_ROOT.glob("SNGS-*") if p.is_dir()])
+    else:
+        clip_names = args.clips
+    if not clip_names:
+        sys.exit("No clips. Pass clip names or --all.")
+
+    out_path = Path(args.output) if args.output else Path(
+        f"team_accuracy_{datetime.now():%Y%m%d_%H%M%S}.csv")
+
+    print(f"Will evaluate {len(clip_names)} clip(s); output -> {out_path}")
     print(f"Initializing pipeline (device={args.device})...")
     bridge = PnLCalibBridge(device=args.device)
 
-    results = []
-    for clip in args.clips:
-        print(f"\n=== {clip} ===")
-        r = analyze_clip(clip, bridge, max_frames=args.max_frames)
-        if r:
-            results.append(r)
+    # Open CSV up-front so partial progress is saved.
+    fieldnames = ["clip", "n_pairs", "accuracy", "mapping", "elapsed_sec"]
+    with open(out_path, "w", newline="", encoding="utf-8") as fcsv:
+        writer = csv.DictWriter(fcsv, fieldnames=fieldnames)
+        writer.writeheader()
+
+        results = []
+        for i, clip in enumerate(clip_names, start=1):
+            print(f"\n=== [{i}/{len(clip_names)}] {clip} ===")
+            try:
+                r = analyze_clip(clip, bridge, max_frames=args.max_frames)
+            except Exception as e:
+                print(f"  FAILED: {type(e).__name__}: {e}")
+                r = None
+            if r:
+                writer.writerow(r)
+                fcsv.flush()
+                results.append(r)
 
     if len(results) >= 2:
         accs = [r["accuracy"] for r in results]
         print("\n" + "=" * 60)
-        print(f"Mean K-means team accuracy across {len(results)} clips: {np.mean(accs):.1%}")
-        print(f"Range: {np.min(accs):.1%} -- {np.max(accs):.1%}")
+        print(f"Across {len(results)} clips:")
+        print(f"  Mean K-means team accuracy: {np.mean(accs):.1%}")
+        print(f"  Median:                     {np.median(accs):.1%}")
+        print(f"  Range:                      {np.min(accs):.1%} -- {np.max(accs):.1%}")
+        print(f"  Below 60% (poor):           {sum(1 for a in accs if a < 0.60)}/{len(accs)} clips")
+        print(f"  Above 80% (good):           {sum(1 for a in accs if a >= 0.80)}/{len(accs)} clips")
+        print(f"\n  CSV: {out_path}")
         print("=" * 60)
 
 
