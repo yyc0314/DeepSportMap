@@ -128,63 +128,76 @@ def plot_fallback_ablation():
 
 
 # ---------- Fig 3: K-means accuracy distribution (49 clips) ----------
-def plot_kmeans_distribution():
-    csv_files = sorted(REPO_ROOT.glob("team_accuracy_*.csv"))
-    if not csv_files:
-        print("  (skip kmeans_distribution: no team_accuracy_*.csv found)")
-        return
-    latest = csv_files[-1]
-    print(f"  Reading {latest.name}")
-
-    accuracies = []
-    with open(latest, "r", encoding="utf-8") as f:
-        reader = csv.DictReader(f)
-        for row in reader:
+def _load_accuracies(path):
+    accs = []
+    with open(path, "r", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
             try:
-                accuracies.append(float(row["accuracy"]) * 100)
+                accs.append(float(row["accuracy"]) * 100)
             except (KeyError, ValueError):
                 continue
-    if not accuracies:
-        print("  (skip kmeans_distribution: empty)")
+    return np.array(accs)
+
+
+def plot_kmeans_distribution():
+    """Overlay baseline vs +GK-filter K-means accuracy distributions."""
+    baseline_path = REPO_ROOT / "team_accuracy_20260603_021215.csv"
+    gk_path = REPO_ROOT / "team_accuracy_gk_filter.csv"
+
+    if not baseline_path.exists():
+        print("  (skip kmeans_distribution: baseline CSV missing)")
         return
 
-    accuracies = np.array(accuracies)
-    mean_acc = accuracies.mean()
-    median_acc = np.median(accuracies)
+    baseline = _load_accuracies(baseline_path)
+    gk = _load_accuracies(gk_path) if gk_path.exists() else None
 
-    fig, ax = plt.subplots(figsize=(8, 5.2))
     bins = np.arange(50, 95, 5)
-    counts, _, patches = ax.hist(accuracies, bins=bins, edgecolor="white",
-                                  color="#264653")
-    # Color the "poor" bins (< 60) red and "good" (>= 80) green.
-    for patch, left in zip(patches, bins[:-1]):
-        if left < 60:
-            patch.set_facecolor("#E63946")
-        elif left >= 80:
-            patch.set_facecolor("#06A77D")
+    bin_centers = bins[:-1] + (bins[1] - bins[0]) / 2
+    bw = (bins[1] - bins[0]) * 0.4   # width for side-by-side bars
 
-    ax.axvline(mean_acc, color="black", linestyle="--", linewidth=2,
-               label=f"Mean = {mean_acc:.1f}%")
-    ax.axvline(median_acc, color="gray", linestyle=":", linewidth=2,
-               label=f"Median = {median_acc:.1f}%")
-    ax.axvline(50, color="#E63946", linewidth=1, alpha=0.5)
-    ax.text(50, ax.get_ylim()[1] * 0.92, " random guess",
-            color="#E63946", fontsize=10, alpha=0.8)
+    fig, ax = plt.subplots(figsize=(9, 5.5))
+    b_counts, _ = np.histogram(baseline, bins=bins)
+
+    if gk is not None and len(gk):
+        g_counts, _ = np.histogram(gk, bins=bins)
+        ax.bar(bin_centers - bw / 2, b_counts, bw, color="#264653",
+               label=f"Baseline (mean {baseline.mean():.1f}%)", edgecolor="white")
+        ax.bar(bin_centers + bw / 2, g_counts, bw, color="#06A77D",
+               label=f"+ GK filter (mean {gk.mean():.1f}%)", edgecolor="white")
+    else:
+        ax.bar(bin_centers, b_counts, bw * 2, color="#264653",
+               label=f"Baseline (mean {baseline.mean():.1f}%)", edgecolor="white")
+
+    # Mark the 60% poor / 80% good thresholds.
+    ax.axvline(60, color="#E63946", linewidth=1, alpha=0.6, linestyle="--")
+    ax.axvline(80, color="#06A77D", linewidth=1, alpha=0.6, linestyle="--")
+    ax.text(60, ax.get_ylim()[1] * 0.95, " <60% = poor",
+            color="#E63946", fontsize=9, alpha=0.8, ha="left")
+    ax.text(80, ax.get_ylim()[1] * 0.95, " ≥80% = good",
+            color="#06A77D", fontsize=9, alpha=0.8, ha="left")
+    ax.axvline(50, color="#E63946", linewidth=1, alpha=0.4)
+    ax.text(50, ax.get_ylim()[1] * 0.85, " random",
+            color="#E63946", fontsize=9, alpha=0.6, ha="left")
 
     ax.set_xlabel("K-means team-assignment accuracy (%)")
-    ax.set_ylabel(f"Number of clips (n = {len(accuracies)})")
+    ax.set_ylabel(f"Number of clips (n = {len(baseline)})")
     ax.legend(loc="upper right", frameon=False)
     ax.grid(True, axis="y", alpha=0.3)
 
-    plt.title(f"K-means Baseline Accuracy Distribution Across {len(accuracies)} GSR Clips")
+    plt.title("K-means Team Accuracy: Baseline vs + GK-Position Filter (49 GSR clips)")
 
-    n_poor = int(np.sum(accuracies < 60))
-    n_good = int(np.sum(accuracies >= 80))
-    fig.text(0.5, 0.02,
-             f"{n_poor}/{len(accuracies)} clips fall below 60 % (essentially random); "
-             f"{n_good}/{len(accuracies)} reach 80 %+. "
-             f"Quantifies sensitivity to jersey-color separability.",
-             ha="center", fontsize=10, style="italic", color="#555")
+    if gk is not None:
+        n_poor_b = int(np.sum(baseline < 60))
+        n_poor_g = int(np.sum(gk < 60))
+        fig.text(0.5, 0.02,
+                 f"GK filter reduces failure-rate clips (<60%) from {n_poor_b} to {n_poor_g} "
+                 f"({100*(n_poor_b-n_poor_g)/n_poor_b:.0f}% relative reduction). "
+                 f"Targeted improvement, not broad accuracy boost.",
+                 ha="center", fontsize=10, style="italic", color="#555")
+    else:
+        fig.text(0.5, 0.02,
+                 f"{int(np.sum(baseline < 60))}/{len(baseline)} clips fall below 60 %.",
+                 ha="center", fontsize=10, style="italic", color="#555")
 
     out = FIG_DIR / "kmeans_distribution.png"
     _finalize(fig, out)

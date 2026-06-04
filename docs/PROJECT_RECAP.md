@@ -26,14 +26,37 @@ matches where commercial systems (TRACAB / Veo) are unaffordable.**
 | Real-time throughput | **> 15 FPS** on consumer GPU (demo.py) |
 
 ### K-means team-assignment accuracy (49 clips, no GT cheat)
+
+**Baseline** (vanilla K-means HSV):
 | Metric | Value |
 |---|---|
-| Mean accuracy | **66.8 %** |
+| Mean accuracy | 66.8 % |
 | Median | 66.2 % |
 | Range | 50.0 % -- 89.2 % |
-| Clips below 60 % (poor) | **10 / 49 (20.4 %)** |
+| Clips below 60 % (poor) | 10 / 49 (20.4 %) |
 | Clips above 80 % (good) | 4 / 49 (8.2 %) |
 | Worst case | SNGS-135 at 50.0 % (literally random) |
+
+**+ GK position filter** (engineering improvement):
+| Metric | Baseline | + GK filter | Δ |
+|---|---|---|---|
+| Mean accuracy | 66.8 % | **67.8 %** | +1.0 pp |
+| Median | 66.2 % | **67.2 %** | +1.0 pp |
+| **Clips below 60 % (failure cases)** | **10 / 49** | **6 / 49** | **-4 (40 % relative reduction)** |
+| Clips above 80 % | 4 / 49 | 4 / 49 | unchanged |
+| Best improvement | — | SNGS-140 **+13.1 pp** | — |
+| Target clip (SNGS-147) | 51.4 % | **60.3 %** | +8.9 pp |
+| Clips improved (>1 pp) | — | 9 / 49 (18 %) | — |
+| Clips unchanged (±1 pp) | — | 37 / 49 (76 %) | — |
+| Clips worsened (>1 pp) | — | 3 / 49 (6 %) | — |
+
+**Interpretation**: GK position filter is a *targeted* improvement, not a
+broad accuracy boost. The 40 % relative reduction in failure-rate clips
+(<60 %) validates the goalkeeper-confusion hypothesis as the dominant
+failure mode for K-means in those specific cases. Modest mean gain
+(+1.0 pp) is expected because the majority of clips were not
+GK-bottlenecked. Residual baseline accuracy (~67 % mean) motivates the
+deeper Future Work direction of jersey-number OCR + appearance-based ReID.
 
 ### Engineering: H-persistence ablation (SNGS-148, hardest clip)
 | Setting | Frames evaluated | Matched ratio | Median error |
