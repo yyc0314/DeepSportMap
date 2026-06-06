@@ -89,6 +89,36 @@ deeper Future Work direction of jersey-number OCR + appearance-based ReID.
 
 ---
 
+## 🚀 Deployment Characterization (vs SOTA)
+
+A primary differentiator from the SoccerNet-GSR SOTA (Golovkin et al.,
+CVPRW 2025, "From Broadcast to Minimap"): our system targets a
+**reproducibility / deployment-first** design point rather than benchmark
+leadership.
+
+| Dimension | Ours (pretrained-only baseline) | SOTA (Golovkin et al.) |
+|---|---|---|
+| Install time (clone → first run) | ~15 min (conda env + pip + auto-download weights) | est. > 1-2 hr (multi-component + custom checkpoints) |
+| Disk space | ~5 GB (PnLCalib ~500 MB + YOLO ~50 MB + sample data) | est. 10-20+ GB (multiple custom-trained models) |
+| GPU memory (inference) | ~4 GB (single consumer GPU) | est. 8+ GB (stacked models) |
+| **Trained components required** | **0** (all pretrained off-the-shelf) | **4+** custom-trained (YOLOv5m fine-tune, SegFormer camera, OkNet on 311 uniforms, jersey OCR) |
+| **Labeled data for adaptation** | **None** | Labeled bboxes + jersey crops + uniform labels |
+| Time-to-first demo output | ~30 s | est. several minutes |
+| **Engineering expertise** | "Familiar with Python + git" | ML engineer with training/fine-tune experience |
+| **Reproducibility** | Single-developer; 1-day clone-to-run | Industrial team (9 authors); reproducing the SOTA requires recreating training data + multi-GPU infrastructure |
+| **Cost (rough estimate)** | $0 (open weights + pretrained components) | Hardware + training time + labeling (est. tens of thousands USD if reproduced) |
+| **Adapting to new domain** | Swap pretrained backbone (no retraining) | Re-fine-tune all custom-trained components on new-domain labeled data |
+
+**Why this matters**: SoccerNet-GSR baselines and the SOTA implicitly
+assume access to ML engineering infrastructure. Our pipeline shows that
+substantial portions of the GSR task (sub-meter position accuracy in
+particular) can be addressed with off-the-shelf pretrained components,
+making the technology accessible to grassroots / amateur / university
+clubs that lack R&D budgets. This is the **deployment gap** our work
+documents quantitatively — a gap SOTA papers do not address by design.
+
+---
+
 ## 🧩 Problem & Motivation
 
 | | |

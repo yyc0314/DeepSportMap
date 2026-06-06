@@ -20,41 +20,44 @@ TEAM_DRAW_COLORS = {
 }
 
 
-def extract_jersey_color(frame_bgr, bbox):
+def extract_jersey_color(frame_bgr, bbox, color_space="hsv"):
     """Extract a single representative color from a player's jersey area.
 
     frame_bgr: HxWx3 uint8 BGR image (the broadcast frame)
     bbox:      [x1, y1, x2, y2] in image pixels
+    color_space: "hsv" -> [H, S] (default; existing behavior)
+                 "lab" -> [a*, b*] (Lab without L*, perceptually uniform
+                                    chrominance space; lighting-invariant)
 
-    Returns: numpy array shape (2,) with [H, S] (HSV without V), or None
-             if the bbox is degenerate (zero area, off-frame, etc.).
+    Returns: numpy array shape (2,) with the median of the two informative
+             channels, or None if the bbox is degenerate.
 
-    Design notes for the implementer:
-        - Convert the cropped bbox to HSV (cv2.cvtColor with COLOR_BGR2HSV).
-        - We use H and S only, NOT V (value/brightness). V varies a lot
-          with lighting/shadow; H+S is much more lighting-invariant.
-        - Sample the UPPER HALF of the bbox only — that's the jersey,
-          not shorts or grass. Roughly y1 to y1 + (y2-y1) * 0.5.
-        - You can also trim the horizontal middle (e.g. middle 60%) to
-          avoid arms/background. Optional.
-        - Use np.median over the patch (not mean) for robustness to
-          outlier pixels (e.g. logos, sponsor patches, white skin).
+    Why drop the lighting channel (V for HSV, L for Lab):
+        Stadium / broadcast lighting varies a lot frame-to-frame; the
+        chrominance plane (H+S or a+b) is what actually identifies team
+        colors. Lab is more perceptually uniform than HSV, so K-means
+        Euclidean distance better matches human "color difference"
+        judgment -- a potential advantage for similar-coloured teams.
     """
     x1, y1, x2, y2 = [int(v) for v in bbox]
 
-    # TODO #1a: clamp bbox to frame bounds and check it's not degenerate.
     h, w = frame_bgr.shape[:2]
     x1, y1 = max(0, x1), max(0, y1)
     x2, y2 = min(w, x2), min(h, y2)
     if x2 <= x1 or y2 <= y1:
         return None
 
-    # TODO #1b: crop the upper half (jersey region).
     jersey_top = y1
     jersey_bot = y1 + int((y2 - y1) * 0.5)
     patch_bgr = frame_bgr[jersey_top:jersey_bot, x1:x2]
 
-    # TODO #1c: convert to HSV, take median of H and S channels.
+    if color_space == "lab":
+        patch_lab = cv2.cvtColor(patch_bgr, cv2.COLOR_BGR2Lab)
+        a_median = np.median(patch_lab[:, :, 1])
+        b_median = np.median(patch_lab[:, :, 2])
+        return np.array([a_median, b_median], dtype=np.float32)
+
+    # Default: HSV (H+S median)
     patch_hsv = cv2.cvtColor(patch_bgr, cv2.COLOR_BGR2HSV)
     h_median = np.median(patch_hsv[:, :, 0])
     s_median = np.median(patch_hsv[:, :, 1])
@@ -71,8 +74,11 @@ class TeamClusterer:
             dets = clusterer.process(frame, dets)   # adds 'team_id' to each det
     """
     def __init__(self, warmup_frames=100, n_teams=2,
-                 algorithm="kmeans", dbscan_eps=20.0, dbscan_min_samples=5):
+                 algorithm="kmeans", dbscan_eps=20.0, dbscan_min_samples=5,
+                 color_space="hsv"):
         """algorithm: 'kmeans' (default) or 'dbscan'.
+        color_space: 'hsv' (default) or 'lab' -- which chrominance plane
+                     extract_jersey_color uses for samples.
 
         For 'dbscan':
           - Fit DBSCAN on warmup samples
@@ -87,6 +93,7 @@ class TeamClusterer:
         self.algorithm = algorithm
         self.dbscan_eps = dbscan_eps
         self.dbscan_min_samples = dbscan_min_samples
+        self.color_space = color_space
         self._buffer = []          # list of (2,) float32 arrays during warmup
         self._frames_seen = 0
         self._kmeans = None        # fitted KMeans after warmup (kmeans mode)
@@ -109,7 +116,8 @@ class TeamClusterer:
         self._frames_seen += 1
 
         for det in detections:
-            color = extract_jersey_color(frame_bgr, det['bbox'])
+            color = extract_jersey_color(frame_bgr, det['bbox'],
+                                         color_space=self.color_space)
             if color is None:
                 det['team_id'] = None
                 continue

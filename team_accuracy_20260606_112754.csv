@@ -1,0 +1,4 @@
+clip,n_pairs,accuracy,mapping,elapsed_sec
+SNGS-119,5632,0.5246803977272727,"0->left, 1->right",398.6
+SNGS-147,3514,0.585088218554354,"0->left, 1->right",427.3
+SNGS-148,3272,0.5207823960880196,"0->left, 1->right",419.9

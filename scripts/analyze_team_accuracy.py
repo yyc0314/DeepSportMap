@@ -39,7 +39,8 @@ MATCH_THRESHOLD_M = 2.0  # for matching pred to GT
 
 
 def analyze_clip(clip_name, bridge, max_frames=None,
-                 algorithm="kmeans", dbscan_eps=20.0, dbscan_min_samples=5):
+                 algorithm="kmeans", dbscan_eps=20.0, dbscan_min_samples=5,
+                 color_space="hsv"):
     """Return team-accuracy stats for one clip."""
     clip_dir = GSR_ROOT / clip_name
     json_path = clip_dir / "Labels-GameState.json"
@@ -54,7 +55,8 @@ def analyze_clip(clip_name, bridge, max_frames=None,
     # Fresh clusterer per clip so warmup starts clean.
     clusterer = TeamClusterer(warmup_frames=100, algorithm=algorithm,
                               dbscan_eps=dbscan_eps,
-                              dbscan_min_samples=dbscan_min_samples)
+                              dbscan_min_samples=dbscan_min_samples,
+                              color_space=color_space)
 
     pairs = []   # (kmeans_team_id, gt_team_str) per matched detection
     frame_indices = sorted(gt_frames.keys())
@@ -145,6 +147,9 @@ def main():
                         help="DBSCAN eps parameter (only if --algorithm dbscan)")
     parser.add_argument("--dbscan-min-samples", type=int, default=5,
                         help="DBSCAN min_samples parameter")
+    parser.add_argument("--color-space", choices=["hsv", "lab"], default="hsv",
+                        help="Chrominance plane for jersey features: HSV "
+                             "(H+S; default) or Lab (a*+b*; perceptually uniform)")
     parser.add_argument("--output", "-o", default=None,
                         help="CSV output (default: team_accuracy_<timestamp>.csv)")
     args = parser.parse_args()
@@ -177,7 +182,8 @@ def main():
                                  max_frames=args.max_frames,
                                  algorithm=args.algorithm,
                                  dbscan_eps=args.dbscan_eps,
-                                 dbscan_min_samples=args.dbscan_min_samples)
+                                 dbscan_min_samples=args.dbscan_min_samples,
+                                 color_space=args.color_space)
             except Exception as e:
                 print(f"  FAILED: {type(e).__name__}: {e}")
                 r = None
