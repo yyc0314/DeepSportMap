@@ -38,7 +38,8 @@ GSR_ROOT = Path("C:/Dev/SoccerNet/gamestate-2024")
 MATCH_THRESHOLD_M = 2.0  # for matching pred to GT
 
 
-def analyze_clip(clip_name, bridge, max_frames=None):
+def analyze_clip(clip_name, bridge, max_frames=None,
+                 algorithm="kmeans", dbscan_eps=20.0, dbscan_min_samples=5):
     """Return team-accuracy stats for one clip."""
     clip_dir = GSR_ROOT / clip_name
     json_path = clip_dir / "Labels-GameState.json"
@@ -51,7 +52,9 @@ def analyze_clip(clip_name, bridge, max_frames=None):
     gt_frames = load_clip(json_path, keep_roles={"player", "goalkeeper"})
 
     # Fresh clusterer per clip so warmup starts clean.
-    clusterer = TeamClusterer(warmup_frames=100)
+    clusterer = TeamClusterer(warmup_frames=100, algorithm=algorithm,
+                              dbscan_eps=dbscan_eps,
+                              dbscan_min_samples=dbscan_min_samples)
 
     pairs = []   # (kmeans_team_id, gt_team_str) per matched detection
     frame_indices = sorted(gt_frames.keys())
@@ -135,6 +138,13 @@ def main():
     parser.add_argument("--device", default="cuda:0")
     parser.add_argument("--max-frames", type=int, default=None,
                         help="Optional cap per clip (default: all frames)")
+    parser.add_argument("--algorithm", choices=["kmeans", "dbscan"],
+                        default="kmeans",
+                        help="Clustering algorithm for team assignment")
+    parser.add_argument("--dbscan-eps", type=float, default=20.0,
+                        help="DBSCAN eps parameter (only if --algorithm dbscan)")
+    parser.add_argument("--dbscan-min-samples", type=int, default=5,
+                        help="DBSCAN min_samples parameter")
     parser.add_argument("--output", "-o", default=None,
                         help="CSV output (default: team_accuracy_<timestamp>.csv)")
     args = parser.parse_args()
@@ -163,7 +173,11 @@ def main():
         for i, clip in enumerate(clip_names, start=1):
             print(f"\n=== [{i}/{len(clip_names)}] {clip} ===")
             try:
-                r = analyze_clip(clip, bridge, max_frames=args.max_frames)
+                r = analyze_clip(clip, bridge,
+                                 max_frames=args.max_frames,
+                                 algorithm=args.algorithm,
+                                 dbscan_eps=args.dbscan_eps,
+                                 dbscan_min_samples=args.dbscan_min_samples)
             except Exception as e:
                 print(f"  FAILED: {type(e).__name__}: {e}")
                 r = None

@@ -9,7 +9,7 @@ Strategy:
 """
 import numpy as np
 import cv2
-from sklearn.cluster import KMeans
+from sklearn.cluster import KMeans, DBSCAN
 
 
 # BGR colors used to draw each team on the minimap.
@@ -70,16 +70,31 @@ class TeamClusterer:
         for each frame:
             dets = clusterer.process(frame, dets)   # adds 'team_id' to each det
     """
-    def __init__(self, warmup_frames=100, n_teams=2):
+    def __init__(self, warmup_frames=100, n_teams=2,
+                 algorithm="kmeans", dbscan_eps=20.0, dbscan_min_samples=5):
+        """algorithm: 'kmeans' (default) or 'dbscan'.
+
+        For 'dbscan':
+          - Fit DBSCAN on warmup samples
+          - Identify the 2 largest non-noise clusters as the two teams
+          - Compute their centroids (mean of cluster members)
+          - Predict subsequent samples by nearest centroid
+          - Fall back to K-means if DBSCAN finds < 2 clusters
+        dbscan_eps / dbscan_min_samples: see sklearn.cluster.DBSCAN.
+        """
         self.warmup_frames = warmup_frames
         self.n_teams = n_teams
-        self._buffer = []        # list of (2,) float32 arrays during warmup
+        self.algorithm = algorithm
+        self.dbscan_eps = dbscan_eps
+        self.dbscan_min_samples = dbscan_min_samples
+        self._buffer = []          # list of (2,) float32 arrays during warmup
         self._frames_seen = 0
-        self._kmeans = None      # fitted KMeans after warmup
+        self._kmeans = None        # fitted KMeans after warmup (kmeans mode)
+        self._team_centers = None  # (n_teams, 2) centroids (dbscan mode)
 
     @property
     def is_ready(self):
-        return self._kmeans is not None
+        return self._kmeans is not None or self._team_centers is not None
 
     def process(self, frame_bgr, detections):
         """Add 'team_id' (int or None) to each detection in-place; return list.
@@ -118,23 +133,59 @@ class TeamClusterer:
         return detections
 
     def _fit(self):
-        """Fit K-means on accumulated warmup colors."""
+        """Fit clustering on accumulated warmup colors (kmeans or dbscan)."""
         if len(self._buffer) < self.n_teams:
             print(f"  [TeamClusterer] not enough samples ({len(self._buffer)}), skipping fit")
             return
 
-        # TODO #2: stack buffer into (N, 2) array and fit KMeans.
         X = np.stack(self._buffer)
+
+        if self.algorithm == "dbscan":
+            self._fit_dbscan(X)
+        else:
+            self._fit_kmeans(X)
+
+    def _fit_kmeans(self, X):
         self._kmeans = KMeans(n_clusters=self.n_teams, random_state=42, n_init=10).fit(X)
         centers = self._kmeans.cluster_centers_
-        print(f"  [TeamClusterer] centers (H, S) = {centers.tolist()}")
-        print(f"  [TeamClusterer] center distance = {np.linalg.norm(centers[0] - centers[1]):.2f}")
-        print(f"  [TeamClusterer] fitted on {len(self._buffer)} samples", f"centers={self._kmeans.cluster_centers_}")
-        pass
+        print(f"  [TeamClusterer:kmeans] centers (H, S) = {centers.tolist()}")
+        print(f"  [TeamClusterer:kmeans] center distance = {np.linalg.norm(centers[0] - centers[1]):.2f}")
+        print(f"  [TeamClusterer:kmeans] fitted on {len(self._buffer)} samples")
+
+    def _fit_dbscan(self, X):
+        """DBSCAN: density-based, no K specified, returns label -1 for noise.
+        Take the n_teams largest non-noise clusters and use their centroids.
+        Fall back to K-means if DBSCAN finds fewer than n_teams clusters."""
+        db = DBSCAN(eps=self.dbscan_eps, min_samples=self.dbscan_min_samples).fit(X)
+        labels = db.labels_
+        unique = [l for l in set(labels) if l != -1]
+        if len(unique) < self.n_teams:
+            print(f"  [TeamClusterer:dbscan] only {len(unique)} cluster(s) found "
+                  f"(noise={int((labels == -1).sum())}/{len(labels)}); "
+                  f"falling back to KMeans")
+            self._fit_kmeans(X)
+            return
+
+        sizes = sorted(((lbl, int((labels == lbl).sum())) for lbl in unique),
+                       key=lambda kv: -kv[1])
+        top = sizes[:self.n_teams]
+        centers = np.stack([X[labels == lbl].mean(axis=0) for lbl, _ in top])
+        self._team_centers = centers
+        noise = int((labels == -1).sum())
+        print(f"  [TeamClusterer:dbscan] {len(unique)} cluster(s) found, "
+              f"sizes={dict(sizes)}, noise={noise}/{len(labels)}")
+        print(f"  [TeamClusterer:dbscan] picked top {self.n_teams} cluster "
+              f"sizes={[s for _, s in top]}")
+        print(f"  [TeamClusterer:dbscan] centroids (H, S) = {centers.tolist()}")
+        print(f"  [TeamClusterer:dbscan] centroid distance = {np.linalg.norm(centers[0] - centers[1]):.2f}")
 
     def _predict(self, color):
         """Return team_id (int) for a single (2,) color."""
-        # TODO #3: use self._kmeans.predict on a (1, 2) array, return int.
+        if self._team_centers is not None:
+            # DBSCAN mode: nearest-centroid prediction.
+            dists = np.linalg.norm(self._team_centers - color, axis=1)
+            return int(np.argmin(dists))
+        # K-means mode (default / fallback).
         return int(self._kmeans.predict(color.reshape(1, -1))[0])
 
 if __name__ == "__main__":
