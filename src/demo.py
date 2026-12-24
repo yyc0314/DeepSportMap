@@ -16,6 +16,7 @@ Usage:
 import argparse
 import sys
 import time
+from collections import deque
 from datetime import datetime
 from pathlib import Path
 
@@ -30,6 +31,38 @@ from src.projection.homography import project_bboxes
 from src.minimap.pitch_template import render_frame
 from src.clustering.team_color import TeamClusterer
 
+TRAIL_LENGTH = 30  # past frames of position to draw as trail on minimap
+HIGHLIGHT_BBOX_COLOR = (0, 255, 255)  # BGR yellow, matches minimap highlight
+HIGHLIGHT_BBOX_THICKNESS = 4
+
+
+def annotate_bboxes(frame, dets, highlight_track_ids=None):
+    """Draw bboxes on the broadcast frame.
+
+    Picker mode (highlight_track_ids=None): every detection gets a thin white
+        box + "#ID" label so you can pick a track to highlight.
+    Demo mode (highlight_track_ids set): ONLY the highlighted IDs get a thick
+        yellow box (no label). All other detections are invisible.
+    Editing in place. Returns the same frame.
+    """
+    for d in dets:
+        bbox = d.get("bbox")
+        if bbox is None:
+            continue
+        x1, y1, x2, y2 = [int(v) for v in bbox]
+        tid = d.get("track_id", "?")
+
+        if highlight_track_ids is not None:
+            if tid not in highlight_track_ids:
+                continue
+            cv2.rectangle(frame, (x1, y1), (x2, y2),
+                          HIGHLIGHT_BBOX_COLOR, HIGHLIGHT_BBOX_THICKNESS)
+        else:
+            cv2.rectangle(frame, (x1, y1), (x2, y2), (255, 255, 255), 1)
+            cv2.putText(frame, f"#{tid}", (x1, max(y1 - 4, 10)),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.4, (255, 255, 255), 1)
+    return frame
+
 
 def stitch_side_by_side(broadcast_frame, minimap_canvas):
     """Resize minimap to match broadcast height and hstack them."""
@@ -40,8 +73,9 @@ def stitch_side_by_side(broadcast_frame, minimap_canvas):
     return np.hstack([broadcast_frame, minimap_resized])
 
 
-def process_video(input_path, output_path, device="cuda:0", display=False):
-    bridge = PnLCalibBridge(device=device)
+def process_video(input_path, output_path, device="cuda:0", display=False,
+                  ema_alpha=None, highlight_track=None):
+    bridge = PnLCalibBridge(device=device, ema_alpha=ema_alpha)
     clusterer = TeamClusterer(warmup_frames=100)
 
     cap = cv2.VideoCapture(input_path)
@@ -52,6 +86,7 @@ def process_video(input_path, output_path, device="cuda:0", display=False):
     frame_idx = 0
     t_start = time.time()
     t_last_report = t_start
+    trail = deque(maxlen=TRAIL_LENGTH)
 
     while cap.isOpened():
         ret, frame = cap.read()
@@ -63,7 +98,21 @@ def process_video(input_path, output_path, device="cuda:0", display=False):
         if H is not None:
             dets = project_bboxes(dets, H)
         dets = clusterer.process(frame, dets)
-        canvas = render_frame(dets)
+
+        # Update trail if any highlighted player is present in this frame.
+        # All listed IDs feed the same trail -> stitches across ID switches.
+        if highlight_track is not None:
+            for d in dets:
+                if d.get("track_id") in highlight_track \
+                        and d.get("pitch_xy") is not None:
+                    trail.append(tuple(d["pitch_xy"]))
+                    break
+
+        # Annotate broadcast frame with track ID labels (highlights TARGET)
+        annotate_bboxes(frame, dets, highlight_track_ids=highlight_track)
+
+        canvas = render_frame(dets, highlight_track_ids=highlight_track,
+                              trail_positions=list(trail))
         out_frame = stitch_side_by_side(frame, canvas)
 
         if writer is None:
@@ -106,12 +155,29 @@ def main():
                         help="Torch device, e.g. cuda:0 or cpu (default: cuda:0)")
     parser.add_argument("--no-display", action="store_true",
                         help="Disable the live preview window")
+    parser.add_argument("--ema", type=float, default=None,
+                        help="EMA alpha on homography (0.0-1.0). "
+                             "Lower = smoother / more lag. Off by default; "
+                             "0.3 is a good demo-time choice for shaky clips.")
+    parser.add_argument("--highlight-track", type=str, default=None,
+                        help="Track ID(s) to highlight (yellow bbox + minimap "
+                             "trail). Comma-separated for multiple IDs that "
+                             "should be treated as the same player (e.g. "
+                             "'10,201,530' to bridge ID switches). Run "
+                             "without this first to see every track ID "
+                             "labeled on the video, pick the player, then "
+                             "re-run with their ID(s).")
     args = parser.parse_args()
 
     output_path = args.output or f"demos/demo_{datetime.now():%Y%m%d_%H%M%S}.mp4"
     Path(output_path).parent.mkdir(parents=True, exist_ok=True)
 
-    process_video(args.input, output_path, device=args.device, display=not args.no_display)
+    hi_ids = (set(int(x) for x in args.highlight_track.split(","))
+              if args.highlight_track else None)
+
+    process_video(args.input, output_path, device=args.device,
+                  display=not args.no_display, ema_alpha=args.ema,
+                  highlight_track=hi_ids)
 
 
 if __name__ == "__main__":

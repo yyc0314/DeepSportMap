@@ -1,6 +1,5 @@
 import fitz, os, sys
-
-src = sys.argv[1] if len(sys.argv) > 1 else "DeepSportMap.pdf"
+src = sys.argv[1] if len(sys.argv) > 1 else "SoccerNet 2024 Challenges Results.pdf"
 out = sys.argv[2] if len(sys.argv) > 2 else "_pages"
 os.makedirs(out, exist_ok=True)
 doc = fitz.open(src)

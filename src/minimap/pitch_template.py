@@ -24,6 +24,11 @@ PITCH_COLOR = (50, 130, 50)     # BGR green
 LINE_COLOR = (255, 255, 255)
 LINE_THICKNESS = 2
 
+# Highlight visuals: bright yellow, bigger radius, fading trail
+HIGHLIGHT_COLOR = (0, 255, 255)  # BGR yellow
+HIGHLIGHT_RADIUS = 10
+TRAIL_THICKNESS = 2
+
 
 def world_to_pixel(X, Y):
     """Convert pitch coordinates in meters -> minimap pixel coordinates.
@@ -110,6 +115,10 @@ def draw_player(img, X, Y, color=(0, 0, 255), radius=5):
     color: BGR tuple, default red
     radius: circle radius in pixels
     """
+    # np.isfinite catches NaN/inf -- pure < / > comparisons miss them
+    # because NaN compares False against everything.
+    if not (np.isfinite(X) and np.isfinite(Y)):
+        return
     if X < 0 or X > PITCH_LENGTH_M or Y < 0 or Y > PITCH_WIDTH_M:
         return
 
@@ -117,19 +126,52 @@ def draw_player(img, X, Y, color=(0, 0, 255), radius=5):
     cv2.circle(img, (px, py), radius, color, -1)
 
 
-def render_frame(detections):
+def draw_trail(img, positions, color=HIGHLIGHT_COLOR):
+    """Draw a fading trail through past pitch positions.
+
+    positions: list of (X_m, Y_m), oldest first. Older segments are dimmer.
+    """
+    if not positions:
+        return
+    clean = [(x, y) for x, y in positions
+             if np.isfinite(x) and np.isfinite(y)]
+    if len(clean) < 2:
+        return
+    pts = [world_to_pixel(x, y) for x, y in clean]
+    n = len(pts)
+    for i in range(1, n):
+        # Linear fade: newest = full brightness, oldest ~= 1/n.
+        frac = i / n
+        seg_color = tuple(int(ch * frac) for ch in color)
+        cv2.line(img, pts[i - 1], pts[i], seg_color, TRAIL_THICKNESS)
+
+
+def render_frame(detections, highlight_track_ids=None, trail_positions=None):
     """Convenience: draw all detections on a fresh pitch.
 
     detections: list of dicts with 'pitch_xy' key, e.g. output of
                 src.projection.homography.project_bboxes
+    highlight_track_ids: iterable of track IDs treated as the same player;
+                         their dots are drawn yellow + larger, all others
+                         keep team colors.
+    trail_positions: list of past (X, Y) for the highlighted player
+                     (oldest first). Drawn under the dots.
     """
     canvas = draw_pitch()
+
+    if highlight_track_ids is not None and trail_positions:
+        draw_trail(canvas, trail_positions)
+
     for d in detections:
         if d.get('pitch_xy') is None:
             continue
         X, Y = d['pitch_xy']
-        color = TEAM_DRAW_COLORS.get(d.get('team_id'), TEAM_DRAW_COLORS[None])
-        draw_player(canvas, X, Y, color=color)
+        if highlight_track_ids is not None and d.get('track_id') in highlight_track_ids:
+            draw_player(canvas, X, Y, color=HIGHLIGHT_COLOR,
+                        radius=HIGHLIGHT_RADIUS)
+        else:
+            color = TEAM_DRAW_COLORS.get(d.get('team_id'), TEAM_DRAW_COLORS[None])
+            draw_player(canvas, X, Y, color=color)
     return canvas
 
 

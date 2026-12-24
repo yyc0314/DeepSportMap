@@ -38,12 +38,23 @@ LINE_THRESHOLD = 0.7867
 # stale poses. Can be overridden per PnLCalibBridge instance for ablation.
 MAX_PERSIST_FRAMES = 30
 
+# EMA smoothing factor on H. None / 1.0 disables smoothing (use raw H).
+# 0.3 keeps a 70/30 history/current mix, killing per-frame jitter on
+# static-camera shots without lagging too much on slow pans.
+# Default OFF — eval and the main SoccerNet demo path use raw H, so the
+# reported 0.52 m metric stays exactly as published. Opt in per-clip via
+# the --ema flag on demo.py when a particular video needs visual smoothing.
+EMA_ALPHA_DEFAULT = None
+
 
 class PnLCalibBridge:
-    def __init__(self, device="cuda:0", max_persist_frames=MAX_PERSIST_FRAMES):
+    def __init__(self, device="cuda:0", max_persist_frames=MAX_PERSIST_FRAMES,
+                 ema_alpha=EMA_ALPHA_DEFAULT):
         self.device = device
         self.max_persist_frames = max_persist_frames
+        self.ema_alpha = ema_alpha
         self._last_good_H = None
+        self._smoothed_H = None
         self._failure_streak = 0
         cfg = yaml.safe_load(open(PNLCALIB_PATH / "config/hrnetv2_w48.yaml"))
         cfg_l = yaml.safe_load(open(PNLCALIB_PATH / "config/hrnetv2_w48_l.yaml"))
@@ -97,6 +108,26 @@ class PnLCalibBridge:
         P = K @ (R @ It)
         return P  # shape (3, 4)
 
+    def _ema_smooth(self, H_raw):
+        """Apply EMA on H after normalizing by H[2,2] (H is up-to-scale).
+
+        Returns the smoothed H. Updates internal state.
+        Skips smoothing if alpha is None / >= 1.0 or H[2,2] is degenerate.
+        """
+        if self.ema_alpha is None or self.ema_alpha >= 1.0:
+            return H_raw
+        if abs(H_raw[2, 2]) < 1e-8:
+            return H_raw  # avoid blow-up from near-zero scale
+        H_norm = H_raw / H_raw[2, 2]
+        if self._smoothed_H is None:
+            self._smoothed_H = H_norm.copy()
+        else:
+            self._smoothed_H = (
+                self.ema_alpha * H_norm
+                + (1.0 - self.ema_alpha) * self._smoothed_H
+            )
+        return self._smoothed_H.copy()
+
     def get_homography(self, frame_bgr, use_fallback=False):
         """Return 3x3 ground-plane homography H (centered-origin coords -> image),
         or None if calibration failed.
@@ -110,13 +141,24 @@ class PnLCalibBridge:
             previous frame succeeded within the last MAX_PERSIST_FRAMES,
             return that last good H instead of None. Hides brief calibration
             dropouts during replays / close-ups.
+
+        When ema_alpha < 1.0, fresh successful inferences are EMA-smoothed
+        before being cached / returned. Fallback paths reuse the last
+        already-smoothed H untouched (no further decay on stale state).
         """
         P = self._run_inference(frame_bgr)
         if P is not None:
             H = P[:, [0, 1, 3]]
-            self._last_good_H = H
-            self._failure_streak = 0
-            return H
+            # Validate before letting H touch the EMA accumulator or the
+            # persistence cache. A single NaN here permanently poisons the
+            # EMA (every future frame becomes alpha * good + (1-alpha) * NaN
+            # = NaN) and the cached _last_good_H, which silently empties the
+            # minimap for the rest of the clip.
+            if np.all(np.isfinite(H)):
+                H = self._ema_smooth(H)
+                self._last_good_H = H
+                self._failure_streak = 0
+                return H
 
         self._failure_streak += 1
         if use_fallback and self._last_good_H is not None \
